@@ -223,8 +223,8 @@ BOP_CATALOG = {
     "FITTING KQ2H": "PN-KQ2H1204AS",
     "KQ2H": "PN-KQ2H1204AS",
     "PU PIPE 12": "PN-PP12M",
-    "PU PIPE": "PN-PP12M",
-    "PU PNEUMATIC PIPE": "PN-PP12M",
+    "PU PIPE 10": "PN-PP10M",
+    "PU PIPE 4": "PN-PP4M",
     "PVC HOSE 1": "H-PBFP01\"",
     "FLEXIBLE PIPE": "H-PBFP01\"",
     "HOSE CLAMP 1": "FT-HCLAMP1\"",
@@ -262,19 +262,34 @@ def classify_rm_type(desc: str, pnum: str = "", moc: str = "") -> str:
         if any(k in combined for k in ["STUD M", "HEX NUT", "PLAIN WASHER", "SPRING WASHER"]):
             return "Raw Material-FASTENER"
         
-    # 2. Square / Rectangular pipes
-    if any(k in combined for k in ["TUBE, SQUARE", "TUBE, RECTANGULAR", "SQ. PIPE", "SQ, PIPE", "SQUARE TUBE", "SQ PIPE", "SHS", "RHS"]):
+    # 2. Rectangular / Square pipes
+    if any(k in combined for k in ["TUBE, RECTANGULAR", "RECTANGULAR TUBE", "REC PIPE", "RHS"]):
+        return "Raw Material-REC PIPE"
+    if any(k in combined for k in ["TUBE, SQUARE", "SQ. PIPE", "SQ, PIPE", "SQUARE TUBE", "SQ PIPE", "SHS"]):
         return "Raw Material-SQ PIPE"
+    m_sq_dims = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*$', u_desc)
+    if m_sq_dims:
+        d1, d2, d3 = float(m_sq_dims.group(1)), float(m_sq_dims.group(2)), float(m_sq_dims.group(3))
+        if abs(d1 - d2) < 0.01 and d1 >= 20 and 0 < d3 <= 6 and d3 < d1:
+            return "Raw Material-SQ PIPE"
         
     # 3. Angle
     if "ANGLE" in combined or "ISA ANGLE" in combined or re.search(r'\bISA\s*\d+', combined) or re.match(r'^L\s*\d+(?:\.\d+)?\s*[xX*]\s*\d+', u_desc):
         return "Raw Material-ISA ANGLE"
+
+    # 3b. PU Pipes & Float Capsules are BOP items (must run before generic PIPE / PLATE)
+    if "PU PIPE" in combined or "PU PNEUMATIC PIPE" in combined or "FLOAT CAPSULE" in combined:
+        return "Raw Material-BOP"
         
     # 4. Round Pipes
     if ("ROUND PIPE" in combined or "PIPE O.D" in combined or ("PIPE" in combined and "SQ" not in combined and "TUBE" not in combined and "PU" not in combined)) and not any(k in combined for k in ["BKT", "BRACKET", "MT. BKT", "MOUNTING BKT"]):
         return "Raw Material-PIPE"
         
-    # 5. Round Plates vs Rods
+    # 5. Blocks (must run before UHMWPE/UHMW rod check so UHMWPE BLOCK is BLOCK, not ROD)
+    if "BLOCK" in combined and "BEARING BLOCK" not in combined and "UCP" not in combined:
+        return "Raw Material-BLOCK"
+
+    # 6. Round Plates vs Rods
     if "ROUND PLATE" in combined or "PLATE DIA" in combined:
         return "Raw Material-PLATE"
 
@@ -286,13 +301,9 @@ def classify_rm_type(desc: str, pnum: str = "", moc: str = "") -> str:
     if ("ROUND PLATE" not in combined and "PLATE DIA" not in combined) and ("ROD" in combined or "ROUND BAR" in combined or "ROUND DIA" in combined or "ROUND  DIA" in combined or "BRASS BUSH" in combined or "SCREW-CLOCKWISE" in combined or "SCREW-ANTICLOCK" in combined or re.search(r'^[Øø]\s*\d+(?:\.\d+)?\s*[xX*]\s*L\s*[-=]?\s*\d+', u_desc)):
         return "Raw Material-ROD"
         
-    # 6. Square Bars
+    # 7. Square Bars
     if "SQ. BAR" in combined or "SQUARE BAR" in combined:
         return "Raw Material-SQ BAR"
-        
-    # 7. Blocks
-    if "BLOCK" in combined and "BEARING BLOCK" not in combined and "UCP" not in combined:
-        return "Raw Material-BLOCK"
         
     # 8. Check explicit BOP fittings/valves/bearings/seals/sensors before generic PLATE
     if any(k in combined for k in [
@@ -301,7 +312,8 @@ def classify_rm_type(desc: str, pnum: str = "", moc: str = "") -> str:
         "FILTER", "REGULATOR", "LUBRICATOR", "LOCKING DEVICE", "LOCK WASHER", "LOCK NUT",
         "ABRAZADERA", "ENCLOSURE", "PUSH BUTTON", "SWITCH", "INDICATOR", "GEAR", "HELICAL",
         "WEAR STRIP", "WEARSTRIP", "UB01", "UB1", "PU-LAGGING", "LAGGING", "CHAIN WHEEL",
-        "SLIP ON FLANGE", "90L ", "45L ", "REDUCER", "ELBOW", "OMRON", "SENSOR", "PT-100", "SYPHON", "SEW", "DARSHANA", "JUNCTION BOX"
+        "SLIP ON FLANGE", "90L ", "45L ", "REDUCER", "ELBOW", "OMRON", "SENSOR", "PT-100", "SYPHON", "SEW", "DARSHANA", "JUNCTION BOX",
+        "FLOAT CAPSULE"
     ]) and not any(p in combined for p in ["PAD PLATE", "MTG PLATE", "MT. PLATE", "PLATE HOLDER"]):
         return "Raw Material-BOP"
 
@@ -320,8 +332,17 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
     combined = re.sub(r'\s+', ' ', f"{u_pnum} {u_desc}").upper()
     is_ms = "MS" in u_moc or "MILD STEEL" in u_moc or "STEEL" in u_moc or "MS" in combined
     
+    def _exact_master_rm(*candidates: str) -> str:
+        """Return first candidate present in MASTER_RM, or empty string if none match."""
+        for cand in candidates:
+            if cand and cand in MASTER_RM:
+                return cand
+        return ""
+
     # 1. BLOCK
     if rm_type == "Raw Material-BLOCK":
+        if not is_ms:
+            return ""
         if "233" in combined or (length and abs(length - 233) < 5):
             return "RM-MS233X143X38MM"
         return "RM-MS38X1500M"
@@ -335,13 +356,22 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
                 return "RM-SCP51220MM"
             return "RM-SCP31220M"
         if "SILICON" in u_moc or "SILICON" in combined or "REDSIS" in combined:
-            return "RM-REDSIS1200X3M"
+            if thk is None or thk <= 0:
+                return ""
+            if abs(thk - 3.0) < 0.05:
+                return "RM-REDSIS1200X3M"
+            if abs(thk - 10.0) < 0.05:
+                return _exact_master_rm("RM-REDSIS1220X10MM")
+            return ""
         if "UHMWPE" in combined or "UHMWPE" in u_moc or "UHMW" in u_moc:
             return "RM-US5X1220M"
         if "POLYCORBONAT" in u_moc or "POLYCARBONAT" in u_moc or "POLYCARBONATE" in combined:
             return "RM-PS2440X1220X5MM"
         if "TEFLON" in combined or "TEFLON" in u_moc or "PTFE" in combined or "PTFE" in u_moc:
-            return "RM-TS3X1000M"
+            if thk is None or thk <= 0:
+                return ""
+            t_str = f"{thk:g}"
+            return _exact_master_rm(f"RM-TS{t_str}X1000M", f"RM-TS{t_str}X1000MM")
         if any(k in u_moc for k in ["PE HIGH", "POLYAMIDE", "PUR", "RUBBER", "NYLON"]):
             return ""
             
@@ -361,22 +391,39 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             if t == 15: return "RM-SS15X3000M"
             return f"RM-SS{t_str}X1500M"
             
-    # 3. SQUARE PIPE
+    # 3. SQUARE PIPE / RECTANGULAR PIPE
+    elif rm_type == "Raw Material-REC PIPE":
+        mrec = re.search(r'(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)', combined)
+        if mrec:
+            w1 = f"{float(mrec.group(1)):g}"
+            w2 = f"{float(mrec.group(2)):g}"
+            t = f"{float(mrec.group(3)):g}"
+            return _exact_master_rm(f"RM-SSQP{w1}X{w2}X{t}M", f"RM-SSQP{w1}X{w2}X{t}MM")
+        return ""
+
     elif rm_type == "Raw Material-SQ PIPE":
         if "RECTANGULAR" in combined or "RHS" in combined:
             return ""
         mw = re.search(r'(?:SQUARE|SQ[.,]?\s*PIPE|TUBE,?\s*SQUARE)\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)', combined)
         mshs = re.search(r'(?:SHS|SQ[.,]?\s*PIPE)\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(?:THK\s*[-=]?\s*)?(\d+(?:\.\d+)?)', combined)
+        mplain = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*$', u_desc)
         if mw:
             w = int(round(float(mw.group(1))))
             t = int(round(float(mw.group(3))))
         elif mshs:
             w = int(round(float(mshs.group(1))))
             t = int(round(float(mshs.group(2))))
+        elif mplain:
+            w = int(round(float(mplain.group(1))))
+            t = int(round(float(mplain.group(3))))
+        elif width and thk:
+            w = int(round(float(width)))
+            t = int(round(float(thk)))
         else:
-            w = int(round(width or 50))
-            t = int(round(thk or 3))
-        return f"RM-SSQP{w}X{t}M"
+            return ""
+        if is_ms:
+            return _exact_master_rm(f"RM-MSSQP{w}X{t}M", f"RM-MSSQP{w}X{t}MM")
+        return _exact_master_rm(f"RM-SSQP{w}X{t}M", f"RM-SSQP{w}X{t}MM")
         
     # 4. ANGLE
     elif rm_type == "Raw Material-ISA ANGLE":
@@ -412,7 +459,7 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             return "RM-SRP21.3X2.11MM"
         return ""
         
-    # 6. ROD (Commercial Raw Stock Rounding)
+    # 6. ROD (Exact Item Master Match — no aggressive rounding or synthetic codes)
     elif rm_type == "Raw Material-ROD":
         m_dia = re.search(r'(?:O\.?D\.?|DIA)\s*[-=]?\s*(\d+(?:\.\d+)?)', combined)
         if m_dia:
@@ -421,42 +468,49 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             d = float(width or thk)
         else:
             return "" # Dimensions missing in CAD export
+
+        if d <= 0:
+            return ""
+        d_int = int(round(d)) if abs(d - round(d)) < 0.05 else None
+        d_str = str(d_int) if d_int is not None else f"{d:g}"
         
         # Brass rod
         if "BRASS" in u_moc or "BRASS" in combined:
-            if d <= 20: return "RM-BR20M"
-            elif d <= 55: return "RM-BR55M"
-            else: return "RM-BR65M"
+            return _exact_master_rm(f"RM-BR{d_str}M", f"RM-BR{d_str}MM")
             
         # Teflon / PTFE rod
         if any(k in combined or k in u_moc for k in ["TEFLON", "PTFE"]):
-            return "RM-TRD65"
+            return _exact_master_rm(
+                f"RM-TRD{d_str}",
+                f"RM-TRD-{d_str}",
+                f"RM-TRD{d_str}M",
+                f"RM-TRDIA{d_str}M",
+            )
             
         # UHMWPE / UHMW rod
         if any(k in combined or k in u_moc for k in ["UHMWPE", "UHMW"]):
-            if d <= 60: return "RM-UR60M"
-            elif d <= 120: return "RM-UR120MX1000M"
-            else: return "RM-UR120MX1000M"
+            return _exact_master_rm(
+                f"RM-UR{d_str}M",
+                f"RM-UR{d_str}MM",
+                f"RM-UR{d_str}MX1000M",
+                f"RM-UR{d_str}MX1000MM",
+            )
+
+        # Non-SS plastics / non-ferrous rods must never fall through to SS RM-SR*
+        if any(k in u_moc or k in combined for k in ["PE HIGH", "HDPE", "POLYAMIDE", "NYLON", "PUR", "RUBBER", "SILICON", "ACETAL", "DELRIN", "PVC"]):
+            return ""
             
-        # Stainless Steel Rods (Machined Diameter -> Commercial Stock Size)
-        if d <= 12: return "RM-SR12M"
-        elif d <= 16: return "RM-SR16M"
-        elif d <= 20: return "RM-SR20M"
-        elif d <= 25: return "RM-SR25M"
-        elif d <= 34: return "RM-SR35MM"
-        elif d <= 35: return "RM-SR40M"
-        elif d <= 40: return "RM-SR45M"
-        elif d <= 45: return "RM-SR50M"
-        elif d <= 55: return "RM-SR60M"
-        elif d <= 70: return "RM-SR75M"
-        elif d <= 80: return "RM-SR80M"
-        elif d <= 104: return "RM-SR105MM"
-        else:
-            return f"RM-SR{int(round(d))}M"
+        # Stainless Steel Rods: exact match in Item Master only
+        return _exact_master_rm(f"RM-SR{d_str}M", f"RM-SR{d_str}MM")
             
     # 7. SQUARE BAR
     elif rm_type == "Raw Material-SQ BAR":
-        return "RM-SB40M"
+        m_sb = re.search(r'(?:SQ\.?\s*BAR|SQUARE\s*BAR)\s*[-=]?\s*(\d+(?:\.\d+)?)', combined)
+        s_val = float(m_sb.group(1)) if m_sb else (float(width or thk) if (width or thk) else None)
+        if not s_val or s_val <= 0:
+            return ""
+        s_str = str(int(round(s_val))) if abs(s_val - round(s_val)) < 0.05 else f"{s_val:g}"
+        return _exact_master_rm(f"RM-SB{s_str}M", f"RM-SB{s_str}MM")
         
     # 8. FASTENERS
     elif rm_type == "Raw Material-FASTENER":
@@ -550,6 +604,16 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             return "FT-ECCR6\"X2.5\"NB"
         if "CASTOR" in combined and not any(p in combined for p in ["PLATE", "BKT", "BRACKET", "FRAME"]):
             return "HW-TWWB42140K"
+        if "PU PIPE" in combined or "PU PNEUMATIC PIPE" in combined:
+            m_pu = re.search(r'(?:O\.?D\.?|DIA|PIPE)\s*[-=]?\s*(\d+(?:\.\d+)?)', combined)
+            pu_dia = float(m_pu.group(1)) if m_pu else (float(width) if width else None)
+            if pu_dia is not None:
+                if abs(pu_dia - 10) < 0.2: return "PN-PP10M"
+                if abs(pu_dia - 12) < 0.2: return "PN-PP12M"
+                if abs(pu_dia - 4) < 0.2: return "PN-PP4M"
+            return ""
+        if "FLOAT CAPSULE" in combined:
+            return ""
 
         if frappe and hasattr(frappe, "db") and frappe.db:
             try:

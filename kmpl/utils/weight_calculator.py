@@ -45,10 +45,15 @@ def calculate_item_weight(rm_type: str, length: float, width: float, thk: float,
         area = (2 * width - thk) * thk
         return round(area * length * density, 5)
 
-    if rm_type == "Raw Material-SQ PIPE" and length and width and thk:
-        # Cross sectional area of square tube = (width^2 - (width - 2*thk)^2)
-        inner = max(0.0, width - 2 * thk)
-        area = (width * width) - (inner * inner)
+    if rm_type in ["Raw Material-SQ PIPE", "Raw Material-REC PIPE"] and length and width and thk:
+        # Cross sectional area of square/rectangular tube
+        m_rec = re.search(r'(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)', desc or "") if rm_type == "Raw Material-REC PIPE" else None
+        if m_rec:
+            w1, w2, t = float(m_rec.group(1)), float(m_rec.group(2)), float(m_rec.group(3))
+            area = (w1 * w2) - (max(0.0, w1 - 2 * t) * max(0.0, w2 - 2 * t))
+        else:
+            inner = max(0.0, width - 2 * thk)
+            area = (width * width) - (inner * inner)
         return round(area * length * density, 5)
         
     if rm_type == "Raw Material-ROD" and length and (thk or width):
@@ -133,7 +138,7 @@ def compile_summary(bom_items: list, project_no: str = "") -> list:
             grp["is_profile"] = False
             grp["is_fastener"] = False
             grp["is_bop"] = False
-        elif rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"]:
+        elif rm_type in ["Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"]:
             grp["is_profile"] = True
         elif rm_type == "Raw Material-FASTENER":
             grp["is_fastener"] = True

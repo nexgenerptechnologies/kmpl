@@ -520,14 +520,20 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             rm_type = "Raw Material-PLATE"
         elif "SCREW HELIX" in u_full:
             rm_type = "Raw Material-ROD"
-        elif any(k in u_full for k in ["SHS", "RHS", "TUBE, SQUARE", "TUBE, RECTANGULAR", "SQ. PIPE", "SQ, PIPE", "SQ PIPE"]):
+        elif any(k in u_full for k in ["RHS", "TUBE, RECTANGULAR", "RECTANGULAR TUBE", "REC PIPE"]):
+            rm_type = "Raw Material-REC PIPE"
+        elif any(k in u_full for k in ["SHS", "TUBE, SQUARE", "SQ. PIPE", "SQ, PIPE", "SQ PIPE"]):
             rm_type = "Raw Material-SQ PIPE"
+        elif "PU PIPE" in u_full or "PU PNEUMATIC PIPE" in u_full or "FLOAT CAPSULE" in u_full:
+            rm_type = "Raw Material-BOP"
         elif re.search(r'\bS(?:10|40|80)\b', u_full) or "AL PIPE STRUCTURAL" in u_full or "ROUND PIPE" in u_full:
             rm_type = "Raw Material-PIPE"
         elif "ANGLE" in u_full or re.search(r'\bISA\s*\d+', u_full) or re.match(r'^L\s*\d+(?:\.\d+)?\s*[xX*]\s*\d+', u_full):
             rm_type = "Raw Material-ISA ANGLE"
         elif re.search(r'^[Øø]\s*\d+(?:\.\d+)?\s*[xX*]\s*L\s*[-=]?\s*\d+', u_full):
             rm_type = "Raw Material-ROD"
+        elif "BLOCK" in u_full and "BEARING BLOCK" not in u_full and "UCP" not in u_full:
+            rm_type = "Raw Material-BLOCK"
         elif any(k in u_full for k in ["PLATE", "SHEET", "CHECKER SHEET", "END PLATE", "COVER", "HOPPER", "BKT", "BRACKET", "CLEAT", "TRAY", "FRAME", "DOOR", "CONE", "STIFFNER", "PUMP DISCHARGE FLANGE", "PUMP SUCTION FLANGE"]):
             rm_type = "Raw Material-PLATE"
         elif any(k in u_full or k in u_pnum for k in [
@@ -597,12 +603,6 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
         elif rm_type == "Raw Material-PIPE" and abs((w_val or 0) - 101.6) < 2:
             item_code = "RM-SHP101.6X3.2"
             unit = "Kg"
-        elif rm_type == "Raw Material-ROD" and "UHMW" in mat.upper():
-            if (w_val or 0) <= 60:
-                item_code = "RM-UR60M"
-            else:
-                item_code = "RM-UR120MX1000M"
-            unit = "Kg"
         elif rm_type == "Raw Material-PLATE":
             unit = "Kg"
         else:
@@ -651,7 +651,7 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             "total_weight": total_wt,
             "moc": mat,
             "unit": unit,
-            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else None,
+            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else None,
             "_raw_wt": raw_wt if used_raw_wt else None,
             "_cum_qty": cum_qty,
         })
@@ -844,9 +844,12 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
         elif "KQ2H12-04AS" in combined:
             rm_type = "Raw Material-BOP"
             item_code = "PN-KQ2H1204AS"
-        elif "PU PIPE" in combined or "PP12M" in combined:
+        elif "PP12M" in combined:
             rm_type = "Raw Material-BOP"
             item_code = "PN-PP12M"
+        elif "PU PIPE" in combined:
+            rm_type = "Raw Material-BOP"
+            item_code = match_item_code(rm_type, desc, t_val, w_val, l_val, moc, pnum=actual_dwg)
         elif "FLEXIBLE PIPE" in combined:
             rm_type = "Raw Material-BOP"
             item_code = "H-PBFP01\""
