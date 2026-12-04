@@ -480,13 +480,17 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
 
         if full_desc.upper() == "SHEET" and not node['bbl'] and not node['bbw'] and not node['sm_thk'] and not node['thk'] and not node['wt']:
             return
+        if clean_desc.upper() == "MAKE LOCAL" and not node['bbl'] and not node['bbw'] and not node['sm_thk'] and not node['thk'] and not node['length'] and not parse_number(node['wt']):
+            return
 
-        effective_dwg = current_dwg or ""
-        if not effective_dwg and (clean_pnum.startswith("PRT_") or "MIRRORPRT_" in clean_pnum.upper()):
+        is_fastener_pnum = any(k in clean_pnum.upper() for k in ["WASHER", "HEX NUT", "HEX BOLT", "CIRCLIP", "STUD", "BOLT", "SCREW", "NYLOCK", "RIVET"])
+        if clean_pnum and not clean_pnum.upper().startswith("ASSY") and not is_fastener_pnum:
             effective_dwg = clean_pnum
+        else:
+            effective_dwg = current_dwg or ""
 
         # Never show assembly identifier or hardware name as fabrication drawing number
-        if effective_dwg.startswith("ASSY_") or any(k in effective_dwg.upper() for k in ["WASHER", "HEX NUT", "HEX BOLT", "CIRCLIP", "STUD", "BOLT", "SCREW"]):
+        if effective_dwg.upper().startswith("ASSY_") or effective_dwg.upper().startswith("ASSY-") or any(k in effective_dwg.upper() for k in ["WASHER", "HEX NUT", "HEX BOLT", "CIRCLIP", "STUD", "BOLT", "SCREW", "NYLOCK", "RIVET"]):
             effective_dwg = ""
 
         mat = node['mat']
@@ -588,18 +592,11 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             csz = mcir.group(1) if mcir else "20"
             item_code = f"F-CIRCLIP{csz}" if csz == "20" else ""
             unit = "Nos."
-        elif "NYLOCK" in u_desc:
-            rm_type = "Raw Material-FASTENER"
-            item_code = "F-HNNYM8"
-            unit = "Nos."
         elif "STUD" in u_desc:
             mstud_m = re.search(r'M\s*(\d+)', u_desc)
             sz = mstud_m.group(1) if mstud_m else "10"
             item_code = f"F-STM{sz}"
             unit = "Mtr"
-        elif "HEX BOLT M8 X L-55" in u_desc:
-            item_code = "F-HBM8X55"
-            unit = "Nos."
         elif rm_type == "Raw Material-PIPE" and abs((w_val or 0) - 101.6) < 2:
             item_code = "RM-SHP101.6X3.2"
             unit = "Kg"
@@ -616,6 +613,40 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
                 item_code = item_code.replace("None", str(int(round(l_val))))
             else:
                 item_code = item_code.replace("XNone", "").replace("None", "")
+
+        # Rod rules: +5 mm length when dia > 25 mm; width column always blank
+        if rm_type == "Raw Material-ROD":
+            rod_dia = t_val or w_val or 0
+            if rod_dia > 25 and l_val and l_val > 0:
+                l_val = round(float(l_val) + 5.0, 4)
+            w_val = None
+
+        # Fastener formatting: thk/Dia = M<size>, Width = blank, Length = bolt/screw/stud length only
+        if rm_type == "Raw Material-FASTENER":
+            w_val = None
+            m_fast = re.search(r'\bM(\d+)\b', full_desc, re.I) or re.search(r'M(\d+)(?:[xX\s\-]|\b)', full_desc, re.I)
+            if m_fast:
+                t_val = f"M{m_fast.group(1)}"
+            if any(k in u_desc for k in ["BOLT", "SCREW", "STUD"]):
+                l_fast = re.search(r'(?:\bL|X\s*L)\s*[-=]?\s*(\d+(?:\.\d+)?)', u_desc, re.I)
+                if not l_fast:
+                    l_fast = re.search(r'M\d+\s*[xX]\s*(?:L\s*[-=]?\s*)?(\d+(?:\.\d+)?)', u_desc, re.I)
+                if l_fast:
+                    l_val = parse_number(l_fast.group(1))
+                elif not l_val or l_val == 0:
+                    l_val = None
+            else:
+                l_val = None
+
+        # Dimensional RM types with zero/missing L, W, and T must leave Type of RM (Category) blank
+        if rm_type in [
+            "Raw Material-PLATE", "Raw Material-ROD", "Raw Material-PIPE",
+            "Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-ISA ANGLE",
+            "Raw Material-SQ BAR", "Raw Material-BLOCK"
+        ]:
+            if (not l_val or l_val == 0) and (not w_val or w_val == 0) and (not t_val or t_val == 0):
+                rm_type = ""
+                item_code = ""
 
         raw_wt = parse_number(node['wt'])
         calc_wt = calculate_item_weight(rm_type, l_val, w_val, t_val, mat, item_code=item_code, desc=full_desc)
@@ -660,7 +691,8 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
     wt_ratios = []
     top_nodes = [n for n in raw_nodes if '.' not in n['item_no']]
     for tn in top_nodes:
-        process_node(tn, 1.0, tn['pnum'])
+        tn_is_assy = "ASSY" in tn['pnum'].upper() or "ASSY" in tn['desc'].upper()
+        process_node(tn, 1.0, "" if tn_is_assy else tn['pnum'])
 
     # Auto-detect grams vs kg from physics ratio (raw_wt / calculated_kg) across the BOM
     if wt_ratios:
@@ -893,6 +925,27 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             rm_type = "Raw Material-BOP"
             item_code = "FT-HG25T"
             
+        if rm_type == "Raw Material-ROD":
+            rod_dia = t_val or w_val or 0
+            if rod_dia > 25 and l_val and l_val > 0:
+                l_val = round(float(l_val) + 5.0, 4)
+            w_val = None
+
+        if rm_type == "Raw Material-FASTENER":
+            w_val = None
+            m_fast = re.search(r'\bM(\d+)\b', desc, re.I) or re.search(r'M(\d+)(?:[xX\s\-]|\b)', desc, re.I)
+            if m_fast:
+                t_val = f"M{m_fast.group(1)}"
+
+        if rm_type in [
+            "Raw Material-PLATE", "Raw Material-ROD", "Raw Material-PIPE",
+            "Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-ISA ANGLE",
+            "Raw Material-SQ BAR", "Raw Material-BLOCK"
+        ]:
+            if (not l_val or l_val == 0) and (not w_val or w_val == 0) and (not t_val or t_val == 0):
+                rm_type = ""
+                item_code = ""
+
         unit_wt = None
         remarks = ""
         
@@ -909,15 +962,17 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
                 unit = "Mtr"
                 unit_wt = round(l_val / 1000.0, 4) if l_val else None
                 tot_wt = round(unit_wt * actual_qty * bom_header["po_qty"], 4) if unit_wt else actual_qty
-                w_val = 0
+                w_val = None
             elif "NUT" in combined:
-                w_val = 0
+                w_val = None
+                l_val = None
                 unit = "No."
                 unit_wt = None
                 tot_wt = actual_qty
                 remarks = "HEX" if "HEX" in combined else "NUT"
             elif "WASHER" in combined:
-                w_val = 0
+                w_val = None
+                l_val = None
                 unit = "No."
                 unit_wt = None
                 tot_wt = actual_qty

@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import re
 
 try:
@@ -500,8 +501,11 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
         if any(k in u_moc or k in combined for k in ["PE HIGH", "HDPE", "POLYAMIDE", "NYLON", "PUR", "RUBBER", "SILICON", "ACETAL", "DELRIN", "PVC"]):
             return ""
             
-        # Stainless Steel Rods: exact match in Item Master only
-        return _exact_master_rm(f"RM-SR{d_str}M", f"RM-SR{d_str}MM")
+        # Stainless Steel Rods: exact dia up to 25 mm; above 25 mm round up to next 5 mm stock (26-29->30, 30-34->35, etc.)
+        if d <= 25:
+            return _exact_master_rm(f"RM-SR{d_str}M", f"RM-SR{d_str}MM")
+        d_stock = (int(math.floor(d)) // 5 + 1) * 5
+        return _exact_master_rm(f"RM-SR{d_stock}M", f"RM-SR{d_stock}MM")
             
     # 7. SQUARE BAR
     elif rm_type == "Raw Material-SQ BAR":
@@ -521,9 +525,9 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
         m_num = m_match.group(1) if m_match else "8"
         m_size = f"M{m_num}"
         
-        l_match = re.search(r'\bL\s*[-=]?\s*(\d+)', u_desc, re.I)
+        l_match = re.search(r'(?:\bL|X\s*L)\s*[-=]?\s*(\d+)', u_desc, re.I)
         if not l_match:
-            m_x = re.search(r'M\d+\s*[xX]\s*(\d+)(?:\.\d+)?', u_desc, re.I)
+            m_x = re.search(r'M\d+\s*[xX]\s*(?:L\s*[-=]?\s*)?(\d+)(?:\.\d+)?', u_desc, re.I)
             if m_x and int(m_x.group(1)) >= 6:
                 l_match = m_x
         l_val = l_match.group(1) if l_match else None
@@ -560,7 +564,7 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             candidates = [f"F-ST{m_size}", f"F-STM{m_num}"]
         elif any(k in combined for k in ["GRUB", "GURB"]):
             if l_val:
-                candidates = [f"F-GS{m_num}X{l_val}", f"F-GS{m_num}X{l_val}M"]
+                candidates = [f"F-GS{m_num}X{l_val}", f"F-GS{m_num}X{l_val}MM", f"F-GS{m_num}X{l_val}M"]
             candidates.append(f"F-GS{m_num}")
         elif "HEX" in combined or "BOLT" in combined:
             if l_val:
@@ -576,7 +580,7 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
         for c in candidates:
             if c and c in MASTER_FASTENERS:
                 return c
-        return candidates[0] if candidates else ""
+        return ""
         
     # 9. BOP
     elif rm_type == "Raw Material-BOP":
@@ -643,7 +647,7 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             return MASTER_BOP[u_pnum]["code"]
             
         tokens = [w for w in re.split(r'[\s,\-_/]+', combined) if len(w) > 2 and w not in ["MAKE", "NOS", "FOR", "AND", "TYPE", "PART", "ASSY"]]
-        if tokens:
+        if len(tokens) >= 3 and "TEMPERATURE SENSOR" not in u_desc:
             for m_desc, m_info in MASTER_BOP.items():
                 if all(tok in m_desc for tok in tokens):
                     return m_info["code"]
