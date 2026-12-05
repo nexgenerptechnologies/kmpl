@@ -185,7 +185,33 @@ function open_unmatched_dialog(frm) {
                                     { fieldname: 'dwg_no', fieldtype: 'Data', label: __('Dwg. No.'), read_only: 1, in_list_view: 1, columns: 2 },
                                     { fieldname: 'description', fieldtype: 'Data', label: __('SW Description'), read_only: 1, in_list_view: 1, columns: 2 },
                                     { fieldname: 'rm_type', fieldtype: 'Data', label: __('RM Type'), read_only: 1, in_list_view: 1, columns: 2 },
-                                    { fieldname: 'master_item', fieldtype: 'Autocomplete', options: master_options, label: __('Correct Master Item'), in_list_view: 1, columns: 2 }
+                                    {
+                                        fieldname: 'master_item',
+                                        fieldtype: 'Autocomplete',
+                                        options: master_options,
+                                        label: __('Correct Master Item'),
+                                        in_list_view: 1,
+                                        columns: 2,
+                                        onchange: function() {
+                                            const val = (this.get_value ? this.get_value() : this.value) || '';
+                                            const m = val.match(/\((Raw Material-[^)]+)\)\s*$/);
+                                            const g_row = this.grid_row;
+                                            if (g_row && g_row.doc) {
+                                                if (m && m[1]) {
+                                                    g_row.doc.rm_type = m[1].trim();
+                                                    g_row.refresh_field('rm_type');
+                                                } else if (val) {
+                                                    const code = val.split('|')[0].trim();
+                                                    frappe.db.get_value('Item', code, 'custom_rm_type', (res) => {
+                                                        if (res && res.custom_rm_type) {
+                                                            g_row.doc.rm_type = res.custom_rm_type;
+                                                            g_row.refresh_field('rm_type');
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
                                 ]
                             }
                         ],
@@ -279,6 +305,7 @@ function open_create_master_item_dialog(frm, parent_dialog) {
                         tdata.forEach(row => {
                             if (!row.master_item && (row.description || '').trim() === (vals.custom_design_pattern || '').trim()) {
                                 row.master_item = created_code;
+                                row.rm_type = res.message.custom_rm_type || vals.custom_rm_type || row.rm_type;
                             }
                         });
                         parent_dialog.fields_dict.unmatched_table.grid.refresh();

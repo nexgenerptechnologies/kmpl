@@ -476,7 +476,7 @@ class DesignBOMCompiler(Document):
             limit_page_length=0,
         )
         site_path = frappe.get_site_path()
-        out_filename = "ERPNext-Item-Master.xlsx"
+        out_filename = "Item-Master.xlsx"
         out_path = os.path.join(site_path, "public", "files", out_filename)
         export_master_data_excel(out_path, master_items)
         with open(out_path, "rb") as f:
