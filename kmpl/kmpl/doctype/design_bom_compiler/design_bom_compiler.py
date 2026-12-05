@@ -1,4 +1,5 @@
 import os
+import json
 try:
     import frappe
     from frappe.model.document import Document
@@ -10,8 +11,8 @@ except ImportError:
         pass
 
 from kmpl.utils.bom_parser import parse_solidworks_bom
-from kmpl.utils.weight_calculator import compile_summary
-from kmpl.utils.excel_exporter import export_final_bom_excel
+from kmpl.utils.weight_calculator import compile_summary, calculate_item_weight
+from kmpl.utils.excel_exporter import export_final_bom_excel, export_master_data_excel
 
 
 class DesignBOMCompiler(Document):
@@ -72,6 +73,52 @@ class DesignBOMCompiler(Document):
             })
 
         # Generate and populate Summary table
+        self._rebuild_summary_from_items()
+
+        self.status = "Compiled"
+        self.calculate_totals()
+        self.save()
+        unmatched_cnt = len(self.get_unmatched_items())
+        frappe.msgprint(f"BOM compiled successfully: {len(self.items)} items, {len(self.summary_items)} summary rows.")
+        return {"unmatched_count": unmatched_cnt}
+
+    def _unmatched_group_key(self, itm):
+        return json.dumps([
+            (itm.get("description") or "").strip(),
+            (itm.get("rm_type") or "").strip(),
+            round(float(itm.get("length") or 0), 3),
+            round(float(itm.get("width") or 0), 3),
+            str(itm.get("thk") or "").strip(),
+            (itm.get("moc") or "").strip(),
+        ])
+
+    def _rebuild_summary_from_items(self):
+        bom_items = []
+        for d in self.get("items", []):
+            thk_val = None
+            if d.thk not in (None, ""):
+                try:
+                    thk_val = float(d.thk)
+                except Exception:
+                    thk_val = d.thk
+            bom_items.append({
+                "idx": d.idx,
+                "category": d.category or "C",
+                "rm_type": d.rm_type or "",
+                "dwg_no": d.dwg_no or "",
+                "item_code": d.item_code or "",
+                "description": d.description or "",
+                "length": d.length,
+                "width": d.width,
+                "thk": thk_val,
+                "unit_qty": d.unit_qty or 1,
+                "unit_weight": d.unit_weight,
+                "total_weight": d.total_weight,
+                "moc": d.moc or "AISI 304",
+                "unit": d.unit or "Kg",
+                "remarks": d.remarks,
+            })
+
         summary_rows = compile_summary(bom_items, project_no=self.project_no or "2559-01")
         self.set("summary_items", [])
         for srow in summary_rows:
@@ -79,7 +126,7 @@ class DesignBOMCompiler(Document):
             s_wt = srow.get("weight_kg")
             s_u_wt = srow.get("unit_weight")
             if s_rm_type in ["Raw Material-FASTENER", "Raw Material-BOP"]:
-                if "BOLT" in (srow.get("description") or "").upper() and s_wt:
+                if ("BOLT" in (srow.get("description") or "").upper() or "SCREW" in (srow.get("description") or "").upper()) and s_wt:
                     try:
                         s_wt = float(s_wt)
                     except Exception:
@@ -104,19 +151,161 @@ class DesignBOMCompiler(Document):
                 "moc": srow.get("moc", "AISI 304")
             })
 
-        self.status = "Compiled"
+    @frappe.whitelist()
+    def get_unmatched_items(self):
+        """Returns grouped list of BOM items missing Item Code or Type of RM."""
+        groups = {}
+        order = []
+        for idx, itm in enumerate(self.get("items", []), 1):
+            has_code = bool((itm.get("item_code") or "").strip())
+            has_rm = bool((itm.get("rm_type") or "").strip())
+            if has_code and has_rm:
+                continue
+            gkey = self._unmatched_group_key(itm)
+            if gkey not in groups:
+                groups[gkey] = {
+                    "group_key": gkey,
+                    "sn_list": [],
+                    "occurrences": 0,
+                    "dwg_no": itm.get("dwg_no") or "",
+                    "description": itm.get("description") or "",
+                    "rm_type": itm.get("rm_type") or "",
+                    "length": itm.get("length"),
+                    "width": itm.get("width"),
+                    "thk": itm.get("thk") or "",
+                    "moc": itm.get("moc") or "",
+                    "master_item": itm.get("item_code") or "",
+                }
+                order.append(gkey)
+            groups[gkey]["occurrences"] += 1
+            groups[gkey]["sn_list"].append(str(itm.get("idx") or idx))
+
+        result = []
+        for k in order:
+            g = groups[k]
+            g["sn_display"] = ", ".join(g.pop("sn_list")[:5]) + ("..." if g["occurrences"] > 5 else "")
+            result.append(g)
+        return result
+
+    @frappe.whitelist()
+    def resolve_unmatched_items(self, resolutions, remember=1):
+        """Applies user-selected Master Items to matching BOM rows and rebuilds Summary."""
+        if isinstance(resolutions, str):
+            resolutions = json.loads(resolutions)
+
+        res_map = {}
+        for r in (resolutions or []):
+            gkey = r.get("group_key")
+            m_item = (r.get("master_item") or "").strip()
+            if gkey and m_item:
+                res_map[gkey] = m_item
+
+        if not res_map:
+            return len(self.get_unmatched_items())
+
+        remember_flag = int(remember or 0) == 1
+        item_cache = {}
+        for m_code in set(res_map.values()):
+            item_cache[m_code] = frappe.db.get_value(
+                "Item",
+                m_code,
+                ["name", "item_name", "custom_rm_type", "custom_moc", "stock_uom", "custom_design_pattern"],
+                as_dict=True,
+            )
+
+        remembered_patterns = {}
+        for itm in self.get("items", []):
+            gkey = self._unmatched_group_key(itm)
+            if gkey not in res_map:
+                continue
+            m_code = res_map[gkey]
+            m_info = item_cache.get(m_code)
+            if not m_info:
+                continue
+            orig_desc = (itm.get("description") or "").strip()
+            itm.item_code = m_code
+            if m_info.get("custom_rm_type"):
+                itm.rm_type = m_info["custom_rm_type"]
+            if not itm.get("moc") and m_info.get("custom_moc"):
+                itm.moc = m_info["custom_moc"]
+            itm.master_correction = f'Item Name Corrected (SW: "{orig_desc}" -> {m_code})'
+
+            if not itm.get("unit_weight") and itm.get("rm_type") not in ["Raw Material-FASTENER", "Raw Material-BOP"]:
+                try:
+                    t_num = float(itm.thk) if itm.thk not in (None, "") else None
+                except Exception:
+                    t_num = None
+                wt = calculate_item_weight(itm.rm_type, itm.length, itm.width, t_num, itm.moc or "AISI 304", m_code, orig_desc)
+                if wt and wt > 0:
+                    itm.unit_weight = wt
+                    itm.total_weight = round(float(itm.unit_qty or 1) * wt, 3)
+
+            if remember_flag and orig_desc:
+                remembered_patterns.setdefault(m_code, set()).add(orig_desc)
+
+        for m_code, new_pats in remembered_patterns.items():
+            existing = (item_cache.get(m_code, {}).get("custom_design_pattern") or "").strip()
+            existing_lines = {p.strip().upper() for p in existing.splitlines() if p.strip()}
+            to_add = [p for p in sorted(new_pats) if p.upper() not in existing_lines]
+            if to_add:
+                updated = (existing + "\n" + "\n".join(to_add)).strip() if existing else "\n".join(to_add)
+                frappe.db.set_value("Item", m_code, "custom_design_pattern", updated)
+
+        self._rebuild_summary_from_items()
         self.calculate_totals()
         self.save()
-        frappe.msgprint(f"BOM compiled successfully: {len(self.items)} items, {len(self.summary_items)} summary rows.")
-        return True
+        return len(self.get_unmatched_items())
+
+    @frappe.whitelist()
+    def create_master_item(self, item_data):
+        """Creates a new ERPNext Item with KMPL Master fields directly from the BOM popup."""
+        if isinstance(item_data, str):
+            item_data = json.loads(item_data)
+
+        item_code = (item_data.get("item_code") or "").strip()
+        item_name = (item_data.get("item_name") or "").strip()
+        if not item_code or not item_name:
+            frappe.throw("Item Code and Item Name are required.")
+        if frappe.db.exists("Item", item_code):
+            frappe.throw(f"Item <b>{item_code}</b> already exists in Item Master.")
+
+        doc = frappe.get_doc({
+            "doctype": "Item",
+            "item_code": item_code,
+            "item_name": item_name,
+            "item_group": item_data.get("item_group") or "Raw Material",
+            "stock_uom": item_data.get("stock_uom") or "Kg",
+            "is_stock_item": 1,
+            "custom_rm_type": item_data.get("custom_rm_type") or "",
+            "custom_thickness_size": item_data.get("custom_thickness_size") or "",
+            "custom_moc": item_data.get("custom_moc") or "AISI 304",
+            "custom_full_sheet_weight": float(item_data.get("custom_full_sheet_weight") or 0) or None,
+            "custom_weight_per_meter": float(item_data.get("custom_weight_per_meter") or 0) or None,
+            "custom_design_pattern": item_data.get("custom_design_pattern") or "",
+        })
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+        return {
+            "item_code": doc.name,
+            "item_name": doc.item_name,
+            "custom_rm_type": doc.custom_rm_type,
+        }
 
     @frappe.whitelist()
     def export_excel(self):
         """
         Generates formatted 001FINAL-PARTS BOMDF style Excel file and returns download URL.
+        Blocked until all unmatched items are resolved.
         """
         if not self.items:
             frappe.throw("No items to export. Please compile the BOM first.")
+
+        unmatched = self.get_unmatched_items()
+        if unmatched:
+            frappe.throw(
+                f"Cannot download Final Excel: {len(unmatched)} unmatched item group(s) still have missing Item Code or Type of RM. "
+                "Please resolve all items in the 'Resolve Unmatched Items' popup first."
+            )
 
         site_path = frappe.get_site_path()
         out_filename = f"{self.project_no or 'BOM'}-FINAL-PARTS-BOM.xlsx"
@@ -212,6 +401,28 @@ class DesignBOMCompiler(Document):
         self.save()
         frappe.msgprint(f"ERPNext BOM <b>{bom_doc.name}</b> created successfully!")
         return bom_doc.name
+
+    @frappe.whitelist()
+    def download_master_data(self):
+        """Exports complete ERPNext Item Master + KMPL Master Data with separate category tabs."""
+        master_items = frappe.get_all(
+            "Item",
+            filters={"disabled": 0},
+            fields=[
+                "name", "item_code", "item_name", "item_group", "stock_uom",
+                "custom_rm_type", "custom_thickness_size", "custom_moc",
+                "custom_full_sheet_weight", "custom_weight_per_meter", "custom_design_pattern"
+            ],
+            order_by="custom_rm_type asc, item_code asc",
+            limit_page_length=0,
+        )
+        site_path = frappe.get_site_path()
+        out_filename = "KMPL-Master-Data.xlsx"
+        out_path = os.path.join(site_path, "public", "files", out_filename)
+        export_master_data_excel(out_path, master_items)
+        with open(out_path, "rb") as f:
+            file_doc = save_file(out_filename, f.read(), self.doctype, self.name, is_private=0)
+        return file_doc.file_url
 
     @frappe.whitelist()
     def setup_item_custom_fields(self):

@@ -35,10 +35,18 @@ def calculate_item_weight(rm_type: str, length: float, width: float, thk: float,
             return round(l * w * t * density, 5)
         return 0.0
         
-    # 2. Profiles with known weight per meter (Square Pipe, Angle, Round Pipe, Rod, SQ Bar)
-    if item_code in WEIGHT_PER_METER and length:
-        wt_per_m = WEIGHT_PER_METER[item_code]
-        return round((wt_per_m / 1000.0) * length, 5)
+    # 2. Profiles with known weight per meter (live ERPNext Item first, then static table)
+    if item_code and length:
+        wt_per_m = None
+        if frappe and hasattr(frappe, "db") and frappe.db:
+            try:
+                wt_per_m = frappe.db.get_value("Item", item_code, "custom_weight_per_meter")
+            except Exception:
+                wt_per_m = None
+        if not wt_per_m and item_code in WEIGHT_PER_METER:
+            wt_per_m = WEIGHT_PER_METER[item_code]
+        if wt_per_m:
+            return round((float(wt_per_m) / 1000.0) * length, 5)
         
     # 3. Geometric calculation if profile not in table
     if rm_type == "Raw Material-ISA ANGLE" and length and width and thk:
@@ -247,4 +255,21 @@ def compile_summary(bom_items: list, project_no: str = "") -> list:
         })
         sr += 1
         
+    # Sort summary rows strictly by requested RM Type sequence:
+    # Plate, Sq Pipe (Rec Pipe), Pipe, Rod, Sq Bar, ISA Angle, Fasteners, BOP Items
+    rm_order = {
+        "Raw Material-PLATE": 1,
+        "Raw Material-SQ PIPE": 2,
+        "Raw Material-REC PIPE": 3,
+        "Raw Material-PIPE": 4,
+        "Raw Material-ROD": 5,
+        "Raw Material-SQ BAR": 6,
+        "Raw Material-ISA ANGLE": 7,
+        "Raw Material-FASTENER": 8,
+        "Raw Material-BOP": 9,
+    }
+    summary_rows.sort(key=lambda r: (rm_order.get(r.get("rm_type") or "", 99), r.get("item_code") or ""))
+    for i, r in enumerate(summary_rows, 1):
+        r["idx"] = i
+
     return summary_rows

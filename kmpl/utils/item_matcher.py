@@ -334,11 +334,44 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
     is_ms = "MS" in u_moc or "MILD STEEL" in u_moc or "STEEL" in u_moc or "MS" in combined
     
     def _exact_master_rm(*candidates: str) -> str:
-        """Return first candidate present in MASTER_RM, or empty string if none match."""
+        """Return first candidate present in MASTER_RM or live ERPNext Item Master, or empty string."""
         for cand in candidates:
-            if cand and cand in MASTER_RM:
+            if not cand:
+                continue
+            if cand in MASTER_RM:
                 return cand
+            if frappe and hasattr(frappe, "db") and frappe.db:
+                try:
+                    if frappe.db.exists("Item", {"name": cand, "disabled": 0}):
+                        return cand
+                except Exception:
+                    pass
         return ""
+
+    # 0. Check live ERPNext Item Master custom_design_pattern / exact item_name first
+    if frappe and hasattr(frappe, "db") and frappe.db:
+        try:
+            u_desc_clean = (desc or "").strip().upper()
+            u_pnum_clean = (pnum or "").strip().upper()
+            if u_desc_clean:
+                exact_name = frappe.db.get_value("Item", {"item_name": desc.strip(), "disabled": 0}, "name")
+                if exact_name:
+                    return exact_name
+            pattern_items = frappe.get_all(
+                "Item",
+                filters={"disabled": 0, "custom_design_pattern": ["is", "set"]},
+                fields=["name", "custom_design_pattern", "custom_rm_type"],
+            )
+            for pitm in pattern_items:
+                if pitm.get("custom_rm_type") and rm_type and pitm["custom_rm_type"] != rm_type:
+                    continue
+                raw_pat = pitm.get("custom_design_pattern") or ""
+                for pat in re.split(r'[\n,;]+', raw_pat):
+                    p_up = pat.strip().upper()
+                    if p_up and (p_up == u_desc_clean or (u_pnum_clean and p_up == u_pnum_clean)):
+                        return pitm["name"]
+        except Exception:
+            pass
 
     # 1. BLOCK
     if rm_type == "Raw Material-BLOCK":
@@ -578,8 +611,16 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
             candidates.append(f"F-ALB{m_size}")
 
         for c in candidates:
-            if c and c in MASTER_FASTENERS:
+            if not c:
+                continue
+            if c in MASTER_FASTENERS:
                 return c
+            if frappe and hasattr(frappe, "db") and frappe.db:
+                try:
+                    if frappe.db.exists("Item", {"name": c, "disabled": 0}):
+                        return c
+                except Exception:
+                    pass
         return ""
         
     # 9. BOP
@@ -658,7 +699,14 @@ def match_item_code(rm_type: str, desc: str, thk: float = None, width: float = N
 
 
 def get_standard_sheet_weight(item_code: str) -> float:
-    """Returns standard full sheet weight for plate item codes."""
+    """Returns standard full sheet weight for plate item codes (live Item Master first)."""
+    if frappe and hasattr(frappe, "db") and frappe.db and item_code:
+        try:
+            wt = frappe.db.get_value("Item", item_code, "custom_full_sheet_weight")
+            if wt and float(wt) > 0:
+                return float(wt)
+        except Exception:
+            pass
     if item_code in STD_SHEET_WEIGHTS:
         return STD_SHEET_WEIGHTS[item_code]
     return DEFAULT_SHEET_WEIGHTS.get(item_code, 108.41)

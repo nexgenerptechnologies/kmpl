@@ -19,7 +19,8 @@
     "total_weight",
     "moc",
     "unit",
-    "remarks"
+    "remarks",
+    "master_correction"
   ],
   "fields": [
     {
@@ -108,6 +109,11 @@
       "fieldname": "remarks",
       "fieldtype": "Data",
       "label": "Remarks"
+    },
+    {
+      "fieldname": "master_correction",
+      "fieldtype": "Small Text",
+      "label": "Master Correction"
     }
   ],
   "istable": 1,

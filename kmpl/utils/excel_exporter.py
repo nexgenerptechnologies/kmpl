@@ -19,6 +19,7 @@ def export_final_bom_excel(output_path: str, bom_header: dict, bom_items: list, 
     fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
     fill_sum_header = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
     fill_manual_yellow = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+    fill_corrected_blue = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
     
     thin_border_side = Side(border_style="thin", color="D3D3D3")
     border_cell = Border(
@@ -53,7 +54,8 @@ def export_final_bom_excel(output_path: str, bom_header: dict, bom_items: list, 
         "S.N", "BOM Date ", "BOM NAME", "Project No.", "Equipment Name",
         "P.O Qty.", "UNIT", "Category", "Type of RM", "Dwg. No.",
         "ITEM CODE", "Description ", "Length", "Width", "thk/Dia",
-        "Unit Qty.", "Unit Weight/Qty. ", "Total Weight/Qty.", "MOC", "Units", "Remarks"
+        "Unit Qty.", "Unit Weight/Qty. ", "Total Weight/Qty.", "MOC", "Units", "Remarks",
+        "Master Correction"
     ]
     for c_idx, h in enumerate(bom_cols, 1):
         cell = ws_bom.cell(2, c_idx, value=h)
@@ -84,15 +86,19 @@ def export_final_bom_excel(output_path: str, bom_header: dict, bom_items: list, 
             itm.get("total_weight"),
             itm.get("moc"),
             itm.get("unit"),
-            itm.get("remarks")
+            itm.get("remarks"),
+            itm.get("master_correction")
         ]
         is_manual_row = bool(itm.get("is_manual") or "Manually Added" in str(itm.get("remarks") or ""))
+        is_corrected_row = bool((itm.get("master_correction") or "").strip())
         for c_idx, val in enumerate(row_vals, 1):
             cell = ws_bom.cell(r_idx, c_idx, value=val)
             cell.font = font_data
             cell.border = border_cell
             if is_manual_row:
                 cell.fill = fill_manual_yellow
+            elif is_corrected_row:
+                cell.fill = fill_corrected_blue
             elif c_idx == 11 and (not val or itm.get("remarks") == "Pending Master Mapping"):
                 cell.fill = fill_sum_header
             elif c_idx == 21 and itm.get("remarks") == "Pending Master Mapping":
@@ -189,6 +195,74 @@ def export_final_bom_excel(output_path: str, bom_header: dict, bom_items: list, 
             max_len = max(len(str(cell.value or '')) for cell in col)
             col_letter = get_column_letter(col[0].column)
             sheet.column_dimensions[col_letter].width = min(max(max_len + 2, 10), 45)
+
+    wb.save(output_path)
+    return output_path
+
+
+def export_master_data_excel(output_path: str, master_items: list):
+    """
+    Exports ERPNext Item Master + KMPL Master Data into an Excel workbook
+    with an 'All Items' sheet plus separate sheets by RM Type category.
+    """
+    wb = openpyxl.Workbook()
+    font_header = Font(name="Calibri", size=10, bold=True, color="000000")
+    font_data = Font(name="Calibri", size=10)
+    fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    thin_side = Side(border_style="thin", color="D3D3D3")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    cols = [
+        "Item Code", "Item Name", "Item Group", "Stock UOM", "Type of RM",
+        "Thickness / Size (mm)", "MOC", "Full Sheet Std Weight (kg)",
+        "Weight per Meter (kg/m)", "Design Description Pattern"
+    ]
+
+    def write_sheet(ws, rows):
+        for c_idx, h in enumerate(cols, 1):
+            cell = ws.cell(1, c_idx, value=h)
+            cell.font = font_header
+            cell.fill = fill_header
+            cell.border = border
+        for r_idx, itm in enumerate(rows, 2):
+            vals = [
+                itm.get("item_code") or itm.get("name"),
+                itm.get("item_name") or itm.get("desc"),
+                itm.get("item_group"),
+                itm.get("stock_uom"),
+                itm.get("custom_rm_type") or itm.get("rm_type"),
+                itm.get("custom_thickness_size") or itm.get("thk"),
+                itm.get("custom_moc") or itm.get("moc"),
+                itm.get("custom_full_sheet_weight"),
+                itm.get("custom_weight_per_meter"),
+                itm.get("custom_design_pattern") or itm.get("gen_desc"),
+            ]
+            for c_idx, v in enumerate(vals, 1):
+                c = ws.cell(r_idx, c_idx, value=v)
+                c.font = font_data
+                c.border = border
+        for col in ws.columns:
+            max_len = max(len(str(c.value or "")) for c in col)
+            ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max_len + 2, 12), 45)
+
+    ws_all = wb.active
+    ws_all.title = "All Items"
+    write_sheet(ws_all, master_items)
+
+    sheets_spec = [
+        ("Plates", {"Raw Material-PLATE", "Raw Material-BLOCK"}),
+        ("Sq & Rec Pipes", {"Raw Material-SQ PIPE", "Raw Material-REC PIPE"}),
+        ("Pipes", {"Raw Material-PIPE"}),
+        ("Rods & Bars", {"Raw Material-ROD", "Raw Material-SQ BAR", "Raw Material-REC BAR", "Raw Material-FLAT", "Raw Material-CIRCLE"}),
+        ("Angles", {"Raw Material-ISA ANGLE"}),
+        ("Fasteners", {"Raw Material-FASTENER"}),
+        ("BOP Items", {"Raw Material-BOP"}),
+    ]
+    for title, rm_set in sheets_spec:
+        subset = [r for r in master_items if (r.get("custom_rm_type") or r.get("rm_type")) in rm_set]
+        if subset:
+            ws_cat = wb.create_sheet(title=title)
+            write_sheet(ws_cat, subset)
 
     wb.save(output_path)
     return output_path
