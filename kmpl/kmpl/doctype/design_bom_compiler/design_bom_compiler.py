@@ -463,7 +463,7 @@ class DesignBOMCompiler(Document):
 
     @frappe.whitelist()
     def download_master_data(self):
-        """Exports complete ERPNext Item Master + KMPL Master Data with separate category tabs."""
+        """Exports complete ERPNext Item Master."""
         master_items = frappe.get_all(
             "Item",
             filters={"disabled": 0},
@@ -472,13 +472,100 @@ class DesignBOMCompiler(Document):
                 "custom_rm_type", "custom_thickness_size", "custom_moc",
                 "custom_full_sheet_weight", "custom_weight_per_meter", "custom_design_pattern"
             ],
-            order_by="custom_rm_type asc, item_code asc",
+            order_by="item_code asc",
             limit_page_length=0,
         )
         site_path = frappe.get_site_path()
-        out_filename = "KMPL-Master-Data.xlsx"
+        out_filename = "ERPNext-Item-Master.xlsx"
         out_path = os.path.join(site_path, "public", "files", out_filename)
         export_master_data_excel(out_path, master_items)
+        with open(out_path, "rb") as f:
+            file_doc = save_file(out_filename, f.read(), self.doctype, self.name, is_private=0)
+        return file_doc.file_url
+
+    @frappe.whitelist()
+    def download_kmpl_master(self):
+        """Exports complete KMPL Master Data (kmpl_master_data.json + live KMPL-configured Items)."""
+        kmpl_items = []
+        seen = set()
+
+        live_kmpl = frappe.get_all(
+            "Item",
+            filters={"disabled": 0, "custom_rm_type": ["is", "set"]},
+            fields=[
+                "name", "item_code", "item_name", "item_group", "stock_uom",
+                "custom_rm_type", "custom_thickness_size", "custom_moc",
+                "custom_full_sheet_weight", "custom_weight_per_meter", "custom_design_pattern"
+            ],
+            order_by="custom_rm_type asc, item_code asc",
+            limit_page_length=0,
+        )
+        for itm in live_kmpl:
+            code = itm.get("item_code") or itm.get("name")
+            if code:
+                kmpl_items.append(itm)
+                seen.add(code)
+
+        for code, info in MASTER_SHEETS.items():
+            if code not in seen:
+                kmpl_items.append({
+                    "item_code": code,
+                    "item_name": info.get("desc") or code,
+                    "item_group": "Raw Material",
+                    "stock_uom": "Kg",
+                    "custom_rm_type": "Raw Material-PLATE",
+                    "custom_thickness_size": info.get("thk") or "",
+                    "custom_moc": info.get("moc") or "AISI 304",
+                    "custom_full_sheet_weight": info.get("full_sheet_weight"),
+                    "custom_design_pattern": info.get("gen_desc") or "",
+                })
+                seen.add(code)
+
+        for code, info in MASTER_RM.items():
+            if code not in seen:
+                kmpl_items.append({
+                    "item_code": code,
+                    "item_name": info.get("desc") or code,
+                    "item_group": "Raw Material",
+                    "stock_uom": "Kg",
+                    "custom_rm_type": info.get("rm_type") or "",
+                    "custom_thickness_size": info.get("thk") or "",
+                    "custom_moc": "AISI 304",
+                    "custom_design_pattern": info.get("gen_desc") or "",
+                })
+                seen.add(code)
+
+        for code, info in MASTER_FASTENERS.items():
+            if code not in seen:
+                kmpl_items.append({
+                    "item_code": code,
+                    "item_name": info.get("desc") or code,
+                    "item_group": "Fasteners",
+                    "stock_uom": "Nos",
+                    "custom_rm_type": "Raw Material-FASTENER",
+                    "custom_thickness_size": info.get("size") or "",
+                    "custom_moc": info.get("moc") or "AISI 304",
+                    "custom_design_pattern": info.get("desc") or "",
+                })
+                seen.add(code)
+
+        for _, info in MASTER_BOP.items():
+            code = info.get("code") or ""
+            if code and code not in seen:
+                kmpl_items.append({
+                    "item_code": code,
+                    "item_name": info.get("desc") or code,
+                    "item_group": info.get("group") or "BOP",
+                    "stock_uom": "Nos",
+                    "custom_rm_type": "Raw Material-BOP",
+                    "custom_design_pattern": info.get("desc") or "",
+                })
+                seen.add(code)
+
+        site_path = frappe.get_site_path()
+        out_filename = "KMPL-Master-Data.xlsx"
+        out_path = os.path.join(site_path, "public", "files", out_filename)
+        export_master_data_excel(out_path, kmpl_items)
         with open(out_path, "rb") as f:
             file_doc = save_file(out_filename, f.read(), self.doctype, self.name, is_private=0)
         return file_doc.file_url

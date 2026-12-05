@@ -83,33 +83,34 @@ frappe.ui.form.on('Design BOM Compiler', {
                 }, __('Actions'));
             }
 
-            // Always visible top-level button: Download Master Data
-            frm.add_custom_button(__('Download Master Data'), function() {
+            // Download Master Data dropdown: Download KMPL Master & Download Item Master
+            frm.add_custom_button(__('Download KMPL Master'), function() {
                 frm.call({
-                    method: 'download_master_data',
+                    method: 'download_kmpl_master',
                     doc: frm.doc,
                     freeze: true,
-                    freeze_message: __('Generating complete Master Data Excel...'),
+                    freeze_message: __('Generating KMPL Master Data Excel...'),
                     callback: function(r) {
                         if (r.message) {
                             window.open(r.message);
                         }
                     }
                 });
-            });
+            }, __('Download Master Data'));
 
-            // Always available in Actions: Setup / Verify Item Custom Fields
-            frm.add_custom_button(__('Setup Item Custom Fields'), function() {
+            frm.add_custom_button(__('Download Item Master'), function() {
                 frm.call({
-                    method: 'setup_item_custom_fields',
+                    method: 'download_master_data',
                     doc: frm.doc,
                     freeze: true,
-                    freeze_message: __('Verifying and configuring custom fields on Item Master...'),
+                    freeze_message: __('Generating ERPNext Item Master Excel...'),
                     callback: function(r) {
-                        frappe.msgprint(__('Custom fields configured on Item DocType! Please refresh your Item form.'));
+                        if (r.message) {
+                            window.open(r.message);
+                        }
                     }
                 });
-            }, __('Actions'));
+            }, __('Download Master Data'));
         }
     }
 });
@@ -240,7 +241,7 @@ function open_create_master_item_dialog(frm, parent_dialog) {
     const first_pending = pending_rows[0] || grid_rows[0] || {};
 
     const cd = new frappe.ui.Dialog({
-        title: __('Create New ERPNext Master Item'),
+        title: __('Create New Master Item'),
         fields: [
             { fieldname: 'item_code', fieldtype: 'Data', label: __('Item Code'), reqd: 1 },
             { fieldname: 'item_name', fieldtype: 'Data', label: __('Item Name / Description'), reqd: 1, default: first_pending.description || '' },
