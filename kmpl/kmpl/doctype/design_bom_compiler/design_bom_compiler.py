@@ -13,6 +13,7 @@ except ImportError:
 from kmpl.utils.bom_parser import parse_solidworks_bom
 from kmpl.utils.weight_calculator import compile_summary, calculate_item_weight
 from kmpl.utils.excel_exporter import export_final_bom_excel, export_master_data_excel
+from kmpl.utils.item_matcher import MASTER_RM, MASTER_FASTENERS, MASTER_BOP, MASTER_SHEETS
 
 
 class DesignBOMCompiler(Document):
@@ -188,6 +189,49 @@ class DesignBOMCompiler(Document):
         return result
 
     @frappe.whitelist()
+    def get_master_item_options(self):
+        """Returns searchable 'CODE | Description | RM Type' options from live ERPNext Items + KMPL Master JSON."""
+        options = []
+        seen = set()
+
+        # 1. Live ERPNext Items with KMPL custom_rm_type set (or standard KMPL prefixes)
+        live_items = frappe.get_all(
+            "Item",
+            filters={"disabled": 0},
+            fields=["name", "item_name", "custom_rm_type"],
+            order_by="custom_rm_type desc, name asc",
+            limit_page_length=0,
+        )
+        for itm in live_items:
+            code = itm.get("name") or ""
+            rm_t = itm.get("custom_rm_type") or ""
+            if rm_t or code.startswith(("RM-", "F-", "PN-", "BE-", "EL-", "FT-", "V-", "SP-", "GM-", "PU-", "RB-", "HW-", "ST-", "SF-", "C-", "CO-", "CAP-", "H-", "ECO-")):
+                label = f"{code} | {itm.get('item_name') or code}" + (f" ({rm_t})" if rm_t else "")
+                options.append(label)
+                seen.add(code)
+
+        # 2. Fallback from KMPL Master JSON catalogs
+        for code, info in MASTER_RM.items():
+            if code not in seen:
+                desc = info.get("gen_desc") or info.get("desc") or code
+                rm_t = info.get("rm_type") or ""
+                options.append(f"{code} | {desc}" + (f" ({rm_t})" if rm_t else ""))
+                seen.add(code)
+        for code, info in MASTER_FASTENERS.items():
+            if code not in seen:
+                desc = info.get("desc") or code
+                options.append(f"{code} | {desc} (Raw Material-FASTENER)")
+                seen.add(code)
+        for _, info in MASTER_BOP.items():
+            code = info.get("code") or ""
+            if code and code not in seen:
+                desc = info.get("desc") or code
+                options.append(f"{code} | {desc} (Raw Material-BOP)")
+                seen.add(code)
+
+        return options
+
+    @frappe.whitelist()
     def resolve_unmatched_items(self, resolutions, remember=1):
         """Applies user-selected Master Items to matching BOM rows and rebuilds Summary."""
         if isinstance(resolutions, str):
@@ -196,7 +240,8 @@ class DesignBOMCompiler(Document):
         res_map = {}
         for r in (resolutions or []):
             gkey = r.get("group_key")
-            m_item = (r.get("master_item") or "").strip()
+            raw_sel = (r.get("master_item") or "").strip()
+            m_item = raw_sel.split("|")[0].strip() if raw_sel else ""
             if gkey and m_item:
                 res_map[gkey] = m_item
 
@@ -206,12 +251,26 @@ class DesignBOMCompiler(Document):
         remember_flag = int(remember or 0) == 1
         item_cache = {}
         for m_code in set(res_map.values()):
-            item_cache[m_code] = frappe.db.get_value(
+            db_info = frappe.db.get_value(
                 "Item",
                 m_code,
                 ["name", "item_name", "custom_rm_type", "custom_moc", "stock_uom", "custom_design_pattern"],
                 as_dict=True,
             )
+            if not db_info:
+                # Check KMPL Master JSON catalogs if not yet in tabItem
+                if m_code in MASTER_RM:
+                    j = MASTER_RM[m_code]
+                    db_info = {"name": m_code, "item_name": j.get("gen_desc") or j.get("desc"), "custom_rm_type": j.get("rm_type"), "custom_moc": "AISI 304"}
+                elif m_code in MASTER_FASTENERS:
+                    j = MASTER_FASTENERS[m_code]
+                    db_info = {"name": m_code, "item_name": j.get("desc"), "custom_rm_type": "Raw Material-FASTENER", "custom_moc": j.get("moc") or "AISI 304"}
+                else:
+                    for _, j in MASTER_BOP.items():
+                        if j.get("code") == m_code:
+                            db_info = {"name": m_code, "item_name": j.get("desc"), "custom_rm_type": "Raw Material-BOP", "custom_moc": "AISI 304"}
+                            break
+            item_cache[m_code] = db_info
 
         remembered_patterns = {}
         for itm in self.get("items", []):
@@ -240,7 +299,7 @@ class DesignBOMCompiler(Document):
                     itm.unit_weight = wt
                     itm.total_weight = round(float(itm.unit_qty or 1) * wt, 3)
 
-            if remember_flag and orig_desc:
+            if remember_flag and orig_desc and frappe.db.exists("Item", m_code):
                 remembered_patterns.setdefault(m_code, set()).add(orig_desc)
 
         for m_code, new_pats in remembered_patterns.items():

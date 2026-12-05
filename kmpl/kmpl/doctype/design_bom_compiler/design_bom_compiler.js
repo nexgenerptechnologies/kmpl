@@ -83,7 +83,7 @@ frappe.ui.form.on('Design BOM Compiler', {
                 }, __('Actions'));
             }
 
-            // Always available in Actions: Download Master Data
+            // Always visible top-level button: Download Master Data
             frm.add_custom_button(__('Download Master Data'), function() {
                 frm.call({
                     method: 'download_master_data',
@@ -96,7 +96,7 @@ frappe.ui.form.on('Design BOM Compiler', {
                         }
                     }
                 });
-            }, __('Actions'));
+            });
 
             // Always available in Actions: Setup / Verify Item Custom Fields
             frm.add_custom_button(__('Setup Item Custom Fields'), function() {
@@ -141,82 +141,95 @@ function open_unmatched_dialog(frm) {
                 return;
             }
 
-            const d = new frappe.ui.Dialog({
-                title: __('Resolve Unmatched Items ({0} unique groups)', [groups.length]),
-                size: 'extra-large',
-                fields: [
-                    {
-                        fieldtype: 'HTML',
-                        fieldname: 'info_html',
-                        options: `<div class="text-muted small mb-2">
-                            Select the correct <b>Master Item</b> for each unmatched SolidWorks description (duplicate descriptions are grouped so one selection updates all matching rows).
-                            Use <b>+ Create New Master Item</b> to add a missing item directly to ERPNext Item Master.
-                        </div>`
-                    },
-                    {
-                        fieldtype: 'Check',
-                        fieldname: 'remember',
-                        label: __('Remember mappings for future BOMs (saves to Item Design Description Pattern)'),
-                        default: 1
-                    },
-                    {
-                        fieldtype: 'Table',
-                        fieldname: 'unmatched_table',
-                        label: __('Unmatched Items'),
-                        cannot_add_rows: true,
-                        cannot_delete_rows: true,
-                        in_place_edit: true,
-                        data: groups,
+            frm.call({
+                method: 'get_master_item_options',
+                doc: frm.doc,
+                callback: function(mr) {
+                    const master_options = mr.message || [];
+                    const d = new frappe.ui.Dialog({
+                        title: __('Resolve Unmatched Items ({0} unique groups)', [groups.length]),
+                        size: 'extra-large',
                         fields: [
-                            { fieldname: 'group_key', fieldtype: 'Data', hidden: 1 },
-                            { fieldname: 'sn_display', fieldtype: 'Data', label: __('S.N(s)'), read_only: 1, in_list_view: 1, columns: 1 },
-                            { fieldname: 'occurrences', fieldtype: 'Int', label: __('Rows'), read_only: 1, in_list_view: 1, columns: 1 },
-                            { fieldname: 'dwg_no', fieldtype: 'Data', label: __('Dwg. No.'), read_only: 1, in_list_view: 1, columns: 2 },
-                            { fieldname: 'description', fieldtype: 'Data', label: __('SW Description'), read_only: 1, in_list_view: 1, columns: 3 },
-                            { fieldname: 'rm_type', fieldtype: 'Data', label: __('RM Type'), read_only: 1, in_list_view: 1, columns: 1 },
-                            { fieldname: 'master_item', fieldtype: 'Link', options: 'Item', label: __('Correct Master Item'), in_list_view: 1, columns: 2 }
-                        ]
-                    }
-                ],
-                primary_action_label: __('Apply Corrections & Update Summary'),
-                primary_action: function(values) {
-                    const rows = values.unmatched_table || [];
-                    const resolutions = rows
-                        .filter(row => row.master_item)
-                        .map(row => ({ group_key: row.group_key, master_item: row.master_item }));
-                    if (resolutions.length === 0) {
-                        frappe.msgprint(__('Please select at least one Master Item before applying.'));
-                        return;
-                    }
-                    frm.call({
-                        method: 'resolve_unmatched_items',
-                        doc: frm.doc,
-                        args: {
-                            resolutions: JSON.stringify(resolutions),
-                            remember: values.remember ? 1 : 0
-                        },
-                        freeze: true,
-                        freeze_message: __('Applying Master Item corrections and rebuilding Summary...'),
-                        callback: function(res) {
-                            d.hide();
-                            frm.reload_doc().then(() => {
-                                const rem = res.message || 0;
-                                if (rem > 0) {
-                                    frappe.show_alert({ message: __('Corrections applied. {0} unmatched group(s) remaining.', [rem]), indicator: 'orange' });
-                                    open_unmatched_dialog(frm);
-                                } else {
-                                    frappe.show_alert({ message: __('All items resolved! You can now download Final Excel.'), indicator: 'green' });
+                            {
+                                fieldtype: 'HTML',
+                                fieldname: 'info_html',
+                                options: `<style>
+                                    .kmpl-unmatched-dialog [data-fieldname="occurrences"] { max-width: 58px !important; flex: 0 0 58px !important; text-align: center; }
+                                    .kmpl-unmatched-dialog [data-fieldname="rm_type"] { min-width: 175px !important; }
+                                    .kmpl-unmatched-dialog [data-fieldname="master_item"] { min-width: 220px !important; }
+                                </style>
+                                <div class="text-muted small mb-2">
+                                    Select the correct <b>Master Item</b> for each unmatched SolidWorks description (duplicate descriptions are grouped so one selection updates all matching rows).
+                                    Use <b>+ Create New Master Item</b> to add a missing item directly to ERPNext Item Master.
+                                </div>`
+                            },
+                            {
+                                fieldtype: 'Check',
+                                fieldname: 'remember',
+                                label: __('Remember mappings for future BOMs (saves to Item Design Description Pattern)'),
+                                default: 1
+                            },
+                            {
+                                fieldtype: 'Table',
+                                fieldname: 'unmatched_table',
+                                label: __('Unmatched Items'),
+                                cannot_add_rows: true,
+                                cannot_delete_rows: true,
+                                in_place_edit: true,
+                                data: groups,
+                                fields: [
+                                    { fieldname: 'group_key', fieldtype: 'Data', hidden: 1 },
+                                    { fieldname: 'sn_display', fieldtype: 'Data', label: __('S.N(s)'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'occurrences', fieldtype: 'Int', label: __('Rows'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'dwg_no', fieldtype: 'Data', label: __('Dwg. No.'), read_only: 1, in_list_view: 1, columns: 2 },
+                                    { fieldname: 'description', fieldtype: 'Data', label: __('SW Description'), read_only: 1, in_list_view: 1, columns: 2 },
+                                    { fieldname: 'rm_type', fieldtype: 'Data', label: __('RM Type'), read_only: 1, in_list_view: 1, columns: 2 },
+                                    { fieldname: 'master_item', fieldtype: 'Autocomplete', options: master_options, label: __('Correct Master Item'), in_list_view: 1, columns: 2 }
+                                ]
+                            }
+                        ],
+                        primary_action_label: __('Apply Corrections & Update Summary'),
+                        primary_action: function(values) {
+                            const rows = values.unmatched_table || [];
+                            const resolutions = rows
+                                .filter(row => row.master_item)
+                                .map(row => ({ group_key: row.group_key, master_item: row.master_item }));
+                            if (resolutions.length === 0) {
+                                frappe.msgprint(__('Please select at least one Master Item before applying.'));
+                                return;
+                            }
+                            frm.call({
+                                method: 'resolve_unmatched_items',
+                                doc: frm.doc,
+                                args: {
+                                    resolutions: JSON.stringify(resolutions),
+                                    remember: values.remember ? 1 : 0
+                                },
+                                freeze: true,
+                                freeze_message: __('Applying Master Item corrections and rebuilding Summary...'),
+                                callback: function(res) {
+                                    d.hide();
+                                    frm.reload_doc().then(() => {
+                                        const rem = res.message || 0;
+                                        if (rem > 0) {
+                                            frappe.show_alert({ message: __('Corrections applied. {0} unmatched group(s) remaining.', [rem]), indicator: 'orange' });
+                                            open_unmatched_dialog(frm);
+                                        } else {
+                                            frappe.show_alert({ message: __('All items resolved! You can now download Final Excel.'), indicator: 'green' });
+                                        }
+                                    });
                                 }
                             });
+                        },
+                        secondary_action_label: __('+ Create New Master Item'),
+                        secondary_action: function() {
+                            open_create_master_item_dialog(frm, d);
                         }
                     });
-                },
-                secondary_action_label: __('+ Create New Master Item'),
-                secondary_action: function() {
-                    open_create_master_item_dialog(frm, d);
+                    d.$wrapper.addClass('kmpl-unmatched-dialog');
+                    d.show();
                 }
             });
-            d.show();
         }
     });
 }
