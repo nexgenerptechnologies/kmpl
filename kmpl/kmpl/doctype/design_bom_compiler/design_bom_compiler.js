@@ -157,17 +157,19 @@ function open_unmatched_dialog(frm) {
                                 options: `<style>
                                     .kmpl-unmatched-dialog .modal-dialog { max-width: 95vw !important; width: 95vw !important; }
                                     .kmpl-unmatched-dialog .form-grid { overflow-x: auto !important; }
-                                    .kmpl-unmatched-dialog .grid-heading-row,
-                                    .kmpl-unmatched-dialog .grid-body .data-row { min-width: 1340px !important; }
-                                    .kmpl-unmatched-dialog [data-fieldname="sn_display"] { max-width: 68px !important; flex: 0 0 68px !important; }
-                                    .kmpl-unmatched-dialog [data-fieldname="occurrences"] { max-width: 50px !important; flex: 0 0 50px !important; text-align: center; }
-                                    .kmpl-unmatched-dialog [data-fieldname="sw_length"],
-                                    .kmpl-unmatched-dialog [data-fieldname="sw_bbl"],
-                                    .kmpl-unmatched-dialog [data-fieldname="sw_bbw"],
-                                    .kmpl-unmatched-dialog [data-fieldname="sw_thk"] { max-width: 78px !important; flex: 0 0 78px !important; }
-                                    .kmpl-unmatched-dialog [data-fieldname="sw_material"] { max-width: 105px !important; flex: 0 0 105px !important; }
-                                    .kmpl-unmatched-dialog [data-fieldname="rm_type"] { min-width: 155px !important; }
-                                    .kmpl-unmatched-dialog [data-fieldname="master_item"] { min-width: 220px !important; }
+                                    .kmpl-unmatched-dialog .grid-heading-row .data-row,
+                                    .kmpl-unmatched-dialog .grid-body .data-row { min-width: 1320px !important; width: max-content !important; flex-wrap: nowrap !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sn_display"] { flex: 0 0 64px !important; width: 64px !important; min-width: 64px !important; max-width: 64px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="occurrences"] { flex: 0 0 52px !important; width: 52px !important; min-width: 52px !important; max-width: 52px !important; text-align: center; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="dwg_no"] { flex: 0 0 140px !important; width: 140px !important; min-width: 140px !important; max-width: 140px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="description"] { flex: 0 0 220px !important; width: 220px !important; min-width: 220px !important; max-width: 220px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sw_length"],
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sw_bbl"],
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sw_bbw"],
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sw_thk"] { flex: 0 0 70px !important; width: 70px !important; min-width: 70px !important; max-width: 70px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="sw_material"] { flex: 0 0 95px !important; width: 95px !important; min-width: 95px !important; max-width: 95px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="rm_type"] { flex: 0 0 165px !important; width: 165px !important; min-width: 165px !important; max-width: 165px !important; }
+                                    .kmpl-unmatched-dialog .grid-static-col[data-fieldname="master_item"] { flex: 0 0 260px !important; width: 260px !important; min-width: 260px !important; max-width: 260px !important; }
                                 </style>
                                 <div class="text-muted small mb-2">
                                     Select the correct <b>Master Item</b> for each unmatched SolidWorks description (duplicate descriptions are grouped so one selection updates all matching rows).
