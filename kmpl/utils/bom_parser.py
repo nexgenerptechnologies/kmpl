@@ -683,6 +683,11 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             "moc": mat,
             "unit": unit,
             "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else None,
+            "sw_length": clean_str(node.get('length')),
+            "sw_bbl": clean_str(node.get('bbl')),
+            "sw_bbw": clean_str(node.get('bbw')),
+            "sw_thk": clean_str(node.get('sm_thk') or node.get('thk')),
+            "sw_material": clean_str(node.get('mat')),
             "_raw_wt": raw_wt if used_raw_wt else None,
             "_cum_qty": cum_qty,
         })
@@ -1031,7 +1036,12 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             "total_weight": tot_wt,
             "moc": moc,
             "unit": unit,
-            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else (remarks or None)
+            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else (remarks or None),
+            "sw_length": clean_str(row[11] if len(row) > 11 else None),
+            "sw_bbl": clean_str(bb_l),
+            "sw_bbw": clean_str(bb_w),
+            "sw_thk": clean_str(bb_thk),
+            "sw_material": clean_str(mat_col),
         })
         sn += 1
         

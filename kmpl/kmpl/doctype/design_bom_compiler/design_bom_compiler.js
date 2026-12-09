@@ -155,8 +155,18 @@ function open_unmatched_dialog(frm) {
                                 fieldtype: 'HTML',
                                 fieldname: 'info_html',
                                 options: `<style>
-                                    .kmpl-unmatched-dialog [data-fieldname="occurrences"] { max-width: 58px !important; flex: 0 0 58px !important; text-align: center; }
-                                    .kmpl-unmatched-dialog [data-fieldname="rm_type"] { min-width: 175px !important; }
+                                    .kmpl-unmatched-dialog .modal-dialog { max-width: 95vw !important; width: 95vw !important; }
+                                    .kmpl-unmatched-dialog .form-grid { overflow-x: auto !important; }
+                                    .kmpl-unmatched-dialog .grid-heading-row,
+                                    .kmpl-unmatched-dialog .grid-body .data-row { min-width: 1340px !important; }
+                                    .kmpl-unmatched-dialog [data-fieldname="sn_display"] { max-width: 68px !important; flex: 0 0 68px !important; }
+                                    .kmpl-unmatched-dialog [data-fieldname="occurrences"] { max-width: 50px !important; flex: 0 0 50px !important; text-align: center; }
+                                    .kmpl-unmatched-dialog [data-fieldname="sw_length"],
+                                    .kmpl-unmatched-dialog [data-fieldname="sw_bbl"],
+                                    .kmpl-unmatched-dialog [data-fieldname="sw_bbw"],
+                                    .kmpl-unmatched-dialog [data-fieldname="sw_thk"] { max-width: 78px !important; flex: 0 0 78px !important; }
+                                    .kmpl-unmatched-dialog [data-fieldname="sw_material"] { max-width: 105px !important; flex: 0 0 105px !important; }
+                                    .kmpl-unmatched-dialog [data-fieldname="rm_type"] { min-width: 155px !important; }
                                     .kmpl-unmatched-dialog [data-fieldname="master_item"] { min-width: 220px !important; }
                                 </style>
                                 <div class="text-muted small mb-2">
@@ -180,11 +190,16 @@ function open_unmatched_dialog(frm) {
                                 data: groups,
                                 fields: [
                                     { fieldname: 'group_key', fieldtype: 'Data', hidden: 1 },
-                                    { fieldname: 'sn_display', fieldtype: 'Data', label: __('S.N(s)'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'sn_display', fieldtype: 'Data', label: __('S.N'), read_only: 1, in_list_view: 1, columns: 1 },
                                     { fieldname: 'occurrences', fieldtype: 'Int', label: __('Rows'), read_only: 1, in_list_view: 1, columns: 1 },
-                                    { fieldname: 'dwg_no', fieldtype: 'Data', label: __('Dwg. No.'), read_only: 1, in_list_view: 1, columns: 2 },
+                                    { fieldname: 'dwg_no', fieldtype: 'Data', label: __('Dwg. No.'), read_only: 1, in_list_view: 1, columns: 1 },
                                     { fieldname: 'description', fieldtype: 'Data', label: __('SW Description'), read_only: 1, in_list_view: 1, columns: 2 },
-                                    { fieldname: 'rm_type', fieldtype: 'Data', label: __('RM Type'), read_only: 1, in_list_view: 1, columns: 2 },
+                                    { fieldname: 'sw_length', fieldtype: 'Data', label: __('Len'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'sw_bbl', fieldtype: 'Data', label: __('BB Len'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'sw_bbw', fieldtype: 'Data', label: __('BB Wid'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'sw_thk', fieldtype: 'Data', label: __('SM Thk'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'sw_material', fieldtype: 'Data', label: __('Material'), read_only: 1, in_list_view: 1, columns: 1 },
+                                    { fieldname: 'rm_type', fieldtype: 'Data', label: __('RM Type'), read_only: 1, in_list_view: 1, columns: 1 },
                                     {
                                         fieldname: 'master_item',
                                         fieldtype: 'Autocomplete',

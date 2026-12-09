@@ -70,7 +70,12 @@ class DesignBOMCompiler(Document):
                 "total_weight": row.get("total_weight"),
                 "moc": row.get("moc", "AISI 304"),
                 "unit": row.get("unit", "Kg"),
-                "remarks": str(row.get("remarks")) if row.get("remarks") is not None else None
+                "remarks": str(row.get("remarks")) if row.get("remarks") is not None else None,
+                "sw_length": row.get("sw_length") or "",
+                "sw_bbl": row.get("sw_bbl") or "",
+                "sw_bbw": row.get("sw_bbw") or "",
+                "sw_thk": row.get("sw_thk") or "",
+                "sw_material": row.get("sw_material") or "",
             })
 
         # Generate and populate Summary table
@@ -155,6 +160,27 @@ class DesignBOMCompiler(Document):
     @frappe.whitelist()
     def get_unmatched_items(self):
         """Returns grouped list of BOM items missing Item Code or Type of RM."""
+        # Fallback lookup from attached SW Excel if BOM was compiled before sw_* fields were stored
+        sw_fallback = {}
+        needs_fallback = any(
+            not (itm.get("item_code") and itm.get("rm_type"))
+            and not any(itm.get(f) for f in ("sw_length", "sw_bbl", "sw_bbw", "sw_thk", "sw_material"))
+            for itm in self.get("items", [])
+        )
+        if needs_fallback and self.design_bom_file:
+            try:
+                file_path = get_file_path(self.design_bom_file)
+                if not os.path.exists(file_path):
+                    file_doc = frappe.get_doc("File", {"file_url": self.design_bom_file})
+                    file_path = file_doc.get_full_path()
+                _, parsed = parse_solidworks_bom(file_path, default_po_qty=self.po_qty or 1)
+                for p in parsed:
+                    key = ((p.get("description") or "").strip().upper(), (p.get("dwg_no") or "").strip().upper())
+                    if key not in sw_fallback:
+                        sw_fallback[key] = p
+            except Exception:
+                pass
+
         groups = {}
         order = []
         for idx, itm in enumerate(self.get("items", []), 1):
@@ -164,12 +190,18 @@ class DesignBOMCompiler(Document):
                 continue
             gkey = self._unmatched_group_key(itm)
             if gkey not in groups:
+                fb = sw_fallback.get(((itm.get("description") or "").strip().upper(), (itm.get("dwg_no") or "").strip().upper()), {})
                 groups[gkey] = {
                     "group_key": gkey,
                     "sn_list": [],
                     "occurrences": 0,
                     "dwg_no": itm.get("dwg_no") or "",
                     "description": itm.get("description") or "",
+                    "sw_length": itm.get("sw_length") or fb.get("sw_length") or "",
+                    "sw_bbl": itm.get("sw_bbl") or fb.get("sw_bbl") or "",
+                    "sw_bbw": itm.get("sw_bbw") or fb.get("sw_bbw") or "",
+                    "sw_thk": itm.get("sw_thk") or fb.get("sw_thk") or "",
+                    "sw_material": itm.get("sw_material") or fb.get("sw_material") or itm.get("moc") or "",
                     "rm_type": itm.get("rm_type") or "",
                     "length": itm.get("length"),
                     "width": itm.get("width"),

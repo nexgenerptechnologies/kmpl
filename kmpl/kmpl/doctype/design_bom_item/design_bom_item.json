@@ -20,7 +20,12 @@
     "moc",
     "unit",
     "remarks",
-    "master_correction"
+    "master_correction",
+    "sw_length",
+    "sw_bbl",
+    "sw_bbw",
+    "sw_thk",
+    "sw_material"
   ],
   "fields": [
     {
@@ -114,6 +119,36 @@
       "fieldname": "master_correction",
       "fieldtype": "Small Text",
       "label": "Master Correction"
+    },
+    {
+      "fieldname": "sw_length",
+      "fieldtype": "Data",
+      "label": "SW Length",
+      "hidden": 1
+    },
+    {
+      "fieldname": "sw_bbl",
+      "fieldtype": "Data",
+      "label": "SW BB Length",
+      "hidden": 1
+    },
+    {
+      "fieldname": "sw_bbw",
+      "fieldtype": "Data",
+      "label": "SW BB Width",
+      "hidden": 1
+    },
+    {
+      "fieldname": "sw_thk",
+      "fieldtype": "Data",
+      "label": "SW SM Thk",
+      "hidden": 1
+    },
+    {
+      "fieldname": "sw_material",
+      "fieldtype": "Data",
+      "label": "SW Material",
+      "hidden": 1
     }
   ],
   "istable": 1,
