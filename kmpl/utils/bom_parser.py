@@ -272,7 +272,17 @@ def parse_solidworks_bom(file_path: str, default_po_qty: float = 1.0):
                 c_str = clean_str(val).upper()
                 if not c_str:
                     continue
-                if any(k in c_str for k in ["ITEM NO", "ITEM_NO", "S. NO", "S.N", "S.NO"]) or c_str == "ITEM":
+                elif c_str == "BOM NAME":
+                    header_map.setdefault("bom_name", c_idx)
+                elif "PROJECT NO" in c_str:
+                    header_map.setdefault("project_no", c_idx)
+                elif "EQUIPMENT NAME" in c_str:
+                    header_map.setdefault("equipment_name", c_idx)
+                elif any(k in c_str for k in ["P.O QTY", "PO QTY"]):
+                    header_map.setdefault("po_qty", c_idx)
+                elif c_str == "CATEGORY":
+                    header_map.setdefault("category", c_idx)
+                elif any(k in c_str for k in ["ITEM NO", "ITEM_NO", "S. NO", "S.N", "S.NO"]) or c_str == "ITEM":
                     header_map.setdefault("item_no", c_idx)
                 elif any(k in c_str for k in ["TYPE OF RM", "RM TYPE"]):
                     header_map.setdefault("rm_type_col", c_idx)
@@ -286,6 +296,8 @@ def parse_solidworks_bom(file_path: str, default_po_qty: float = 1.0):
                     header_map.setdefault("bbl", c_idx)
                 elif any(k in c_str for k in ["BOUNDING BOX WIDTH", "BBW"]):
                     header_map.setdefault("bbw", c_idx)
+                elif "WIDTH" in c_str:
+                    header_map.setdefault("width", c_idx)
                 elif any(k in c_str for k in ["SHEET METAL THICKNESS", "SM THK"]):
                     header_map.setdefault("sm_thk", c_idx)
                 elif any(k in c_str for k in ["THK/SIZE", "THK", "THICKNESS"]):
@@ -337,7 +349,7 @@ def parse_solidworks_bom(file_path: str, default_po_qty: float = 1.0):
     if is_tree_bom:
         return _parse_tree_solidworks_bom(sw_rows, header_row_idx, header_map, bom_header)
     else:
-        return _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header)
+        return _parse_flat_solidworks_bom(sw_rows, header_row_idx, header_map, bom_header)
 
 
 def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
@@ -639,7 +651,7 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
                 l_val = None
 
         # Dimensional RM types with zero/missing L, W, and T must leave Type of RM (Category) blank
-        if rm_type in [
+        if not sw_code and rm_type in [
             "Raw Material-PLATE", "Raw Material-ROD", "Raw Material-PIPE",
             "Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-ISA ANGLE",
             "Raw Material-SQ BAR", "Raw Material-BLOCK"
@@ -717,30 +729,73 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
     return bom_header, compiled_items
 
 
-def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
+def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
     """
-    Parses flat / semi-indented SolidWorks BOM (legacy format as used in project 2559-01).
-    Preserves 100% exact backward compatibility.
+    Parses flat / semi-indented SolidWorks BOM using dynamic header mapping (hmap),
+    with legacy 2559-01 column index fallbacks when headers are absent.
     """
     default_po_qty = bom_header.get("po_qty", 1.0)
-    
+    has_hmap = bool(hmap and ("desc" in hmap or "pnum" in hmap))
+
+    def _cell(row, col_idx):
+        return row[col_idx] if col_idx is not None and col_idx < len(row) else None
+
+    c_pnum = hmap.get("pnum", 8)
+    c_desc = hmap.get("desc", 10)
+    c_code = hmap.get("code")
+    c_rm_type = hmap.get("rm_type_col")
+    c_cat = hmap.get("category")
+    c_len = hmap.get("length", 11 if not has_hmap else None)
+    c_width = hmap.get("width")
+    c_bbl = hmap.get("bbl", 12 if not has_hmap else None)
+    c_bbw = hmap.get("bbw", 13 if not has_hmap else None)
+    c_thk = hmap.get("sm_thk") if hmap.get("sm_thk") is not None else hmap.get("thk", 14 if not has_hmap else None)
+    c_od = hmap.get("od")
+    c_mat = hmap.get("mat", 15 if not has_hmap else None)
+    c_qty = hmap.get("qty", 16 if not has_hmap else None)
+    c_wt = hmap.get("wt", 17 if not has_hmap else None)
+    c_unit = hmap.get("unit")
+    c_rem = hmap.get("rem")
+
+    # Extract header metadata from explicit columns if available
+    if header_row_idx + 1 < len(sw_rows):
+        first_row = sw_rows[header_row_idx + 1]
+        if hmap.get("project_no") is not None and not bom_header.get("project_no"):
+            proj_val = clean_str(_cell(first_row, hmap["project_no"]))
+            if proj_val:
+                bom_header["project_no"] = proj_val
+        if hmap.get("bom_name") is not None:
+            bname_val = clean_str(_cell(first_row, hmap["bom_name"]))
+            if bname_val:
+                bom_header["bom_name"] = bname_val
+        if hmap.get("equipment_name") is not None:
+            eq_val = clean_str(_cell(first_row, hmap["equipment_name"]))
+            if eq_val:
+                bom_header["equipment_name"] = eq_val
+        if hmap.get("po_qty") is not None:
+            pq_val = parse_number(_cell(first_row, hmap["po_qty"]))
+            if pq_val:
+                bom_header["po_qty"] = pq_val
+                default_po_qty = pq_val
+
     # Extract project number from part numbers if not in header
-    for r in range(header_row_idx + 1, min(len(sw_rows), 25)):
-        p = clean_str(sw_rows[r][8])
-        m_proj = re.search(r'(\d{4}(?:-\d{2})?)', p)
-        if m_proj:
-            found_proj = m_proj.group(1)
-            if "-" not in found_proj:
-                found_proj += "-01"
-            bom_header["project_no"] = found_proj
-            break
-                
+    if not bom_header.get("project_no"):
+        for r in range(header_row_idx + 1, min(len(sw_rows), 25)):
+            p = clean_str(_cell(sw_rows[r], c_pnum))
+            m_proj = re.search(r'(\d{4}(?:-\d{2})?)', p)
+            if m_proj:
+                found_proj = m_proj.group(1)
+                if "-" not in found_proj:
+                    found_proj += "-01"
+                bom_header["project_no"] = found_proj
+                break
+
     # Pre-scan rows to detect which part drawings have child cut-pieces below them
     has_cut_pieces = {}
     for i in range(header_row_idx + 1, len(sw_rows)):
-        pnum_clean = clean_str(sw_rows[i][8])
-        next_pnum_clean = clean_str(sw_rows[i+1][8]) if i+1 < len(sw_rows) else "END"
-        desc_upper = clean_str(sw_rows[i][10]).upper()
+        pnum_clean = clean_str(_cell(sw_rows[i], c_pnum))
+        next_pnum_clean = clean_str(_cell(sw_rows[i + 1], c_pnum)) if i + 1 < len(sw_rows) else "END"
+        desc_upper = clean_str(_cell(sw_rows[i], c_desc)).upper()
         is_bop = any(k in pnum_clean.upper() or k in desc_upper for k in [
             "GEAR", "HELICAL", "CASTOR", "GLAND", "VALVE", "BEARING", "SPROCKET", "MOTOR", "FASTENER"
         ])
@@ -751,22 +806,29 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
     parent_qty = 1.0
     bom_items = []
     sn = 1
-    
+
     for r in range(header_row_idx + 1, len(sw_rows)):
         row = sw_rows[r]
-        pnum_raw = row[8]
-        desc_raw = row[10]
-        l_col = row[11]
-        bb_l = row[12]
-        bb_w = row[13]
-        bb_thk = row[14]
-        mat_col = row[15]
-        qty_col = row[16]
-        wt_col = row[17]
-        
-        if not desc_raw and not pnum_raw:
+        pnum_raw = _cell(row, c_pnum)
+        desc_raw = _cell(row, c_desc)
+        l_col = _cell(row, c_len)
+        width_col = _cell(row, c_width)
+        bb_l = _cell(row, c_bbl) if c_bbl is not None else l_col
+        bb_w = _cell(row, c_bbw) if c_bbw is not None else width_col
+        bb_thk = _cell(row, c_thk)
+        od_col = _cell(row, c_od)
+        mat_col = _cell(row, c_mat)
+        qty_col = _cell(row, c_qty)
+        wt_col = _cell(row, c_wt)
+        sw_code = clean_str(_cell(row, c_code))
+        sw_rm_type = clean_str(_cell(row, c_rm_type))
+        sw_cat = clean_str(_cell(row, c_cat)) or "C"
+        sw_unit = clean_str(_cell(row, c_unit))
+        sw_rem = clean_str(_cell(row, c_rem))
+
+        if not desc_raw and not pnum_raw and not sw_code:
             continue
-            
+
         pnum_clean = clean_str(pnum_raw)
         desc = clean_str(desc_raw)
         moc = clean_str(mat_col) or "AISI 304"
@@ -806,19 +868,21 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             parent_qty = 1.0
             
         # Extract dimensions
-        l_val, w_val, t_val = extract_dimensions_from_desc(desc, l_col, bb_l, bb_w, bb_thk)
-        
-        # Classify Type of RM
-        rm_type = classify_rm_type(desc, pnum_clean, moc)
-        
+        l_val, w_val, t_val = extract_dimensions_from_desc(desc, l_col, bb_l, bb_w, bb_thk, od_col)
+
+        # Classify Type of RM (preserve explicit Type of RM column if provided)
+        rm_type = sw_rm_type or classify_rm_type(desc, pnum_clean, moc)
+
         # Base drawing for mirror parts
         base_dwg = pnum_clean
         if "MIRROR" in pnum_clean.upper():
             base_dwg = re.sub(r'MIRROR', '', pnum_clean, flags=re.IGNORECASE).strip()
-            
-        # Option A: Drawing Reference Master Lookup (for leaf parts only; cut-pieces derive directly)
+
+        # Option A: Preserve explicit ITEM CODE if provided in Excel; else Drawing Reference / Master Match
         ref = None
-        if pnum_clean:
+        if sw_code:
+            item_code = sw_code
+        elif pnum_clean:
             lookup_dwg = pnum_clean or base_dwg
             ref = lookup_drawing_reference(lookup_dwg) or lookup_drawing_reference(base_dwg)
             if ref and rm_type != "Raw Material-FASTENER":
@@ -842,93 +906,94 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             else:
                 item_code = match_item_code(rm_type, desc, t_val, w_val, l_val, moc, pnum=actual_dwg)
         
-        # Specific overrides for known hardware / fittings
-        if "OIL LEVEL" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "RB-1/4\"BSP"
-        elif "1.5 INCH" in combined or "1-1/2" in combined:
-            if "VALVE" in combined:
+        # Specific overrides for known hardware / fittings (only when ITEM CODE wasn't explicitly provided)
+        if not sw_code:
+            if "OIL LEVEL" in combined:
                 rm_type = "Raw Material-BOP"
-                item_code = "V-BV1-1/2\"3PC"
-        elif "1 INCH" in combined or '1"' in combined:
-            if "VALVE" in combined:
+                item_code = "RB-1/4\"BSP"
+            elif "1.5 INCH" in combined or "1-1/2" in combined:
+                if "VALVE" in combined:
+                    rm_type = "Raw Material-BOP"
+                    item_code = "V-BV1-1/2\"3PC"
+            elif "1 INCH" in combined or '1"' in combined:
+                if "VALVE" in combined:
+                    rm_type = "Raw Material-BOP"
+                    item_code = "FT-BV1\"3P"
+            elif any(k in combined for k in ["LRB 90D", "45D LONG RADIUS BEND", "90D LONG RADIUS BEND"]) or ("BEND" in combined and "33.4" in combined):
                 rm_type = "Raw Material-BOP"
-                item_code = "FT-BV1\"3P"
-        elif any(k in combined for k in ["LRB 90D", "45D LONG RADIUS BEND", "90D LONG RADIUS BEND"]) or ("BEND" in combined and "33.4" in combined):
-            rm_type = "Raw Material-BOP"
-            item_code = "FT-LRB33.4"
-        elif "SMS UNION 101" in combined or "SMS UNION" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "FT-SUM101.6M"
-        elif "90D BEND OD 101.6" in combined or ("BEND" in combined and "101.6" in combined):
-            rm_type = "Raw Material-BOP"
-            item_code = "FT-B101.6X2.1TH"
-        elif "PIAB PI CLASSIC" in combined or "PIAB" in combined or "PCL.X1BN.S.AD" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PU-VLCLASSIV-XI-2-0223087"
-        elif "PRESSURE GAUGE" in combined or "PRESSURE GUAGE" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PN-GAUGE100MMD0.5"
-        elif "DUPLEX CHAIN" in combined or "2180" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "SF-DC1"
-        elif "AW40-04BG" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PN-AW4004BG01"
-        elif "AFJ40-04B" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PN-AFJ4004B5T"
-        elif "KQ2H12-04AS" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PN-KQ2H1204AS"
-        elif "PP12M" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "PN-PP12M"
-        elif "PU PIPE" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = match_item_code(rm_type, desc, t_val, w_val, l_val, moc, pnum=actual_dwg)
-        elif "FLEXIBLE PIPE" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "H-PBFP01\""
-        elif "TUBE CLAMP" in combined or "HOSE AND TUBE" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "FT-HCLAMP1\""
-        elif "CHAIN WHEEL" in combined or "SPROCKET" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "SP-MSP26T1\""
-        elif "UCP 206" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "BE-CP206NT"
-        elif "SKF KM 7" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "BE-KM7"
-        elif "SKF MB 7" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "F-BELOCKNUTMB7"
-        elif "SKF 33207" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "BE-TR33207"
-        elif "SKF 33108" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "BE-TR33108"
-        elif "45X75X10" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "RB-S45X75X10HMS5RG"
-        elif "33X50X6" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "RB-S33X50X6M"
-        elif "45X55X7" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "RB-S45X55X7HMS5RG"
-        elif "PG 11" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "ECO-CAGLANDPG11"
-        elif "PG 16" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "ECO-CAGLANDPG16"
-        elif "HELICAL GEAR" in combined or "FT-HG25T" in combined:
-            rm_type = "Raw Material-BOP"
-            item_code = "FT-HG25T"
+                item_code = "FT-LRB33.4"
+            elif "SMS UNION 101" in combined or "SMS UNION" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "FT-SUM101.6M"
+            elif "90D BEND OD 101.6" in combined or ("BEND" in combined and "101.6" in combined):
+                rm_type = "Raw Material-BOP"
+                item_code = "FT-B101.6X2.1TH"
+            elif "PIAB PI CLASSIC" in combined or "PIAB" in combined or "PCL.X1BN.S.AD" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PU-VLCLASSIV-XI-2-0223087"
+            elif "PRESSURE GAUGE" in combined or "PRESSURE GUAGE" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PN-GAUGE100MMD0.5"
+            elif "DUPLEX CHAIN" in combined or "2180" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "SF-DC1"
+            elif "AW40-04BG" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PN-AW4004BG01"
+            elif "AFJ40-04B" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PN-AFJ4004B5T"
+            elif "KQ2H12-04AS" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PN-KQ2H1204AS"
+            elif "PP12M" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "PN-PP12M"
+            elif "PU PIPE" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = match_item_code(rm_type, desc, t_val, w_val, l_val, moc, pnum=actual_dwg)
+            elif "FLEXIBLE PIPE" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "H-PBFP01\""
+            elif "TUBE CLAMP" in combined or "HOSE AND TUBE" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "FT-HCLAMP1\""
+            elif "CHAIN WHEEL" in combined or "SPROCKET" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "SP-MSP26T1\""
+            elif "UCP 206" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "BE-CP206NT"
+            elif "SKF KM 7" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "BE-KM7"
+            elif "SKF MB 7" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "F-BELOCKNUTMB7"
+            elif "SKF 33207" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "BE-TR33207"
+            elif "SKF 33108" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "BE-TR33108"
+            elif "45X75X10" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "RB-S45X75X10HMS5RG"
+            elif "33X50X6" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "RB-S33X50X6M"
+            elif "45X55X7" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "RB-S45X55X7HMS5RG"
+            elif "PG 11" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "ECO-CAGLANDPG11"
+            elif "PG 16" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "ECO-CAGLANDPG16"
+            elif "HELICAL GEAR" in combined or "FT-HG25T" in combined:
+                rm_type = "Raw Material-BOP"
+                item_code = "FT-HG25T"
             
         if rm_type == "Raw Material-ROD":
             rod_dia = t_val or w_val or 0
@@ -942,7 +1007,7 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             if m_fast:
                 t_val = f"M{m_fast.group(1)}"
 
-        if rm_type in [
+        if not sw_code and rm_type in [
             "Raw Material-PLATE", "Raw Material-ROD", "Raw Material-PIPE",
             "Raw Material-SQ PIPE", "Raw Material-REC PIPE", "Raw Material-ISA ANGLE",
             "Raw Material-SQ BAR", "Raw Material-BLOCK"
@@ -1023,7 +1088,7 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             
         bom_items.append({
             "idx": sn,
-            "category": "C",
+            "category": sw_cat,
             "rm_type": rm_type,
             "dwg_no": actual_dwg,
             "item_code": item_code,
@@ -1035,9 +1100,9 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, bom_header):
             "unit_weight": unit_wt if (unit_wt and unit_wt > 0) else None,
             "total_weight": tot_wt,
             "moc": moc,
-            "unit": unit,
-            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else (remarks or None),
-            "sw_length": clean_str(row[11] if len(row) > 11 else None),
+            "unit": sw_unit or unit,
+            "remarks": l_val if rm_type in ["Raw Material-SQ PIPE", "Raw Material-PIPE", "Raw Material-ISA ANGLE", "Raw Material-ROD", "Raw Material-SQ BAR"] else (remarks or sw_rem or None),
+            "sw_length": clean_str(l_col),
             "sw_bbl": clean_str(bb_l),
             "sw_bbw": clean_str(bb_w),
             "sw_thk": clean_str(bb_thk),
