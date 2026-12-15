@@ -1,7 +1,7 @@
 import re
 import math
 from collections import defaultdict
-from .item_matcher import STD_SHEET_WEIGHTS, WEIGHT_PER_METER
+from .item_matcher import STD_SHEET_WEIGHTS, WEIGHT_PER_METER, get_master_item_description
 
 try:
     import frappe
@@ -127,7 +127,7 @@ def compile_summary(bom_items: list, project_no: str = "", po_qty: float = 1.0) 
         
         grp = grouped[icode]
         grp["item_code"] = icode
-        grp["desc"] = desc
+        grp["desc"] = get_master_item_description(icode) or desc
         grp["thk"] = thk or grp["thk"]
         grp["moc"] = moc
         grp["total_weight"] += tot_wt
@@ -182,7 +182,10 @@ def compile_summary(bom_items: list, project_no: str = "", po_qty: float = 1.0) 
                     pass
             length_qty = round(tot_wt / std_sheet_wt, 3) if std_sheet_wt > 0 else round(tot_wt, 2)
             unit = "No"
-            gen_desc = f"{moc} SHEET {data['desc']} X {data['thk'] or ''}".strip()
+            if "SHEET" in data["desc"].upper():
+                gen_desc = f"{moc} {data['desc']} X {data['thk'] or ''}".strip()
+            else:
+                gen_desc = f"{moc} SHEET {data['desc']} X {data['thk'] or ''}".strip()
         elif data.get("is_block"):
             length_qty = int(round(data["total_qty"]))
             unit = "No"

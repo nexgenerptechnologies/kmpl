@@ -3,7 +3,7 @@ import os
 import json
 import openpyxl
 from collections import defaultdict
-from .item_matcher import classify_rm_type, match_item_code, lookup_drawing_reference
+from .item_matcher import classify_rm_type, match_item_code, lookup_drawing_reference, get_master_item_description
 from .weight_calculator import calculate_item_weight
 
 
@@ -683,7 +683,7 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             "rm_type": rm_type,
             "dwg_no": effective_dwg,
             "item_code": item_code,
-            "description": full_desc,
+            "description": get_master_item_description(item_code) or full_desc,
             "length": l_val,
             "width": w_val,
             "thk": t_val,
@@ -1110,7 +1110,7 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             "rm_type": rm_type,
             "dwg_no": actual_dwg,
             "item_code": item_code,
-            "description": desc,
+            "description": get_master_item_description(item_code) or desc,
             "length": l_val,
             "width": w_val,
             "thk": t_val,

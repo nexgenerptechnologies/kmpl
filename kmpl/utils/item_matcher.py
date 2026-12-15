@@ -33,6 +33,12 @@ if os.path.exists(MASTER_DATA_PATH):
     except Exception as e:
         print(f"Warning: could not load {MASTER_DATA_PATH}: {e}")
 
+MASTER_BOP_BY_CODE = {
+    v["code"]: (v.get("desc") or k)
+    for k, v in MASTER_BOP.items()
+    if isinstance(v, dict) and v.get("code")
+}
+
 if os.path.exists(DWG_REF_PATH):
     try:
         with open(DWG_REF_PATH, "r", encoding="utf-8") as f:
@@ -710,3 +716,24 @@ def get_standard_sheet_weight(item_code: str) -> float:
     if item_code in STD_SHEET_WEIGHTS:
         return STD_SHEET_WEIGHTS[item_code]
     return DEFAULT_SHEET_WEIGHTS.get(item_code, 108.41)
+
+
+def get_master_item_description(item_code: str) -> str:
+    """Returns canonical Master Item Description (live ERPNext Item.item_name first, then KMPL Master JSON)."""
+    code = (item_code or "").strip()
+    if not code:
+        return ""
+    if frappe and hasattr(frappe, "db") and frappe.db:
+        try:
+            db_name = frappe.db.get_value("Item", code, "item_name")
+            if db_name:
+                return str(db_name).strip()
+        except Exception:
+            pass
+    for catalog in (MASTER_RM, MASTER_FASTENERS, MASTER_SHEETS):
+        entry = catalog.get(code)
+        if isinstance(entry, dict) and entry.get("desc"):
+            return str(entry["desc"]).strip()
+    if code in MASTER_BOP_BY_CODE:
+        return str(MASTER_BOP_BY_CODE[code]).strip()
+    return ""

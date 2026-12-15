@@ -323,6 +323,8 @@ class DesignBOMCompiler(Document):
                 continue
             orig_desc = (itm.get("description") or "").strip()
             itm.item_code = m_code
+            if m_info.get("item_name"):
+                itm.description = m_info["item_name"]
             if m_info.get("custom_rm_type"):
                 itm.rm_type = m_info["custom_rm_type"]
             if not itm.get("moc") and m_info.get("custom_moc"):
