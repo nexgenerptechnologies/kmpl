@@ -626,11 +626,8 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             else:
                 item_code = item_code.replace("XNone", "").replace("None", "")
 
-        # Rod rules: +5 mm length when dia > 25 mm; width column always blank
+        # Rod rules: width column always blank (Dia stock rounding handled in item_matcher)
         if rm_type == "Raw Material-ROD":
-            rod_dia = t_val or w_val or 0
-            if rod_dia > 25 and l_val and l_val > 0:
-                l_val = round(float(l_val) + 5.0, 4)
             w_val = None
 
         # Fastener formatting: thk/Dia = M<size>, Width = blank, Length = bolt/screw/stud length only
@@ -670,14 +667,15 @@ def _parse_tree_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
         else:
             unit_wt = round(calc_wt, 5) if calc_wt else 0.0
 
+        po_qty = float(bom_header.get("po_qty") or 1.0)
         if unit in ["Nos.", "No."] and rm_type in ["Raw Material-FASTENER", "Raw Material-BOP"]:
             unit_wt = None
-            total_wt = cum_qty
+            total_wt = round(cum_qty * po_qty, 3)
         elif unit == "Mtr":
             unit_wt = round(l_val / 1000.0 if l_val else 1.0, 3)
-            total_wt = round(cum_qty * (l_val / 1000.0 if l_val else 1.0), 3)
+            total_wt = round(cum_qty * (l_val / 1000.0 if l_val else 1.0) * po_qty, 3)
         else:
-            total_wt = round(cum_qty * unit_wt, 3)
+            total_wt = round(cum_qty * unit_wt * po_qty, 3)
 
         compiled_items.append({
             "idx": sn[0],
@@ -1013,9 +1011,6 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
                 item_code = "FT-HG25T"
             
         if rm_type == "Raw Material-ROD":
-            rod_dia = t_val or w_val or 0
-            if rod_dia > 25 and l_val and l_val > 0:
-                l_val = round(float(l_val) + 5.0, 4)
             w_val = None
 
         if rm_type == "Raw Material-FASTENER":
@@ -1044,31 +1039,32 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
         unit = "Kg"
         tot_wt = None
         
+        po_qty = float(bom_header.get("po_qty") or 1.0)
         if rm_type == "Raw Material-FASTENER":
             if "STUD" in combined:
                 unit = "Mtr"
                 unit_wt = round(l_val / 1000.0, 4) if l_val else None
-                tot_wt = round(unit_wt * actual_qty * bom_header["po_qty"], 4) if unit_wt else actual_qty
+                tot_wt = round(unit_wt * actual_qty * po_qty, 4) if unit_wt else round(actual_qty * po_qty, 3)
                 w_val = None
             elif "NUT" in combined:
                 w_val = None
                 l_val = None
                 unit = "No."
                 unit_wt = None
-                tot_wt = actual_qty
+                tot_wt = round(actual_qty * po_qty, 3)
                 remarks = "HEX" if "HEX" in combined else "NUT"
             elif "WASHER" in combined:
                 w_val = None
                 l_val = None
                 unit = "No."
                 unit_wt = None
-                tot_wt = actual_qty
+                tot_wt = round(actual_qty * po_qty, 3)
                 remarks = "PLAIN" if "PLAIN" in combined else ("SPRING" if "SPRING" in combined else "WASHER")
             elif "BOLT" in combined or "SCREW" in combined:
                 w_val = None
                 unit = "No."
                 unit_wt = None
-                tot_wt = actual_qty
+                tot_wt = round(actual_qty * po_qty, 3)
                 if not l_val or l_val == 0:
                     m_len = re.search(r'L\s*[-=]?\s*(\d+(?:\.\d+)?)', combined)
                     if m_len:
@@ -1078,18 +1074,23 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
             unit = "Kg"
             if l_val and (not unit_wt or unit_wt <= 0):
                 unit_wt = calculate_item_weight(rm_type, l_val, w_val, t_val, moc, item_code, desc)
-            tot_wt = round(unit_wt * actual_qty * bom_header["po_qty"], 4) if unit_wt else actual_qty
+            tot_wt = round(unit_wt * actual_qty * po_qty, 4) if unit_wt else round(actual_qty * po_qty, 3)
             remarks = l_val
         elif rm_type == "Raw Material-BOP":
-            unit = "No."
-            tot_wt = actual_qty
-            unit_wt = None
+            if sw_unit.upper() in ["MTR", "M"]:
+                unit = "Mtr"
+                unit_wt = round(l_val / 1000.0, 4) if (l_val and l_val > 0) else None
+                tot_wt = round(unit_wt * actual_qty * po_qty, 3) if unit_wt else round(actual_qty * po_qty, 3)
+            else:
+                unit = "No."
+                tot_wt = round(actual_qty * po_qty, 3)
+                unit_wt = None
         else:
             if unit_wt and unit_wt > 0:
-                tot_wt = round(unit_wt * actual_qty * bom_header["po_qty"], 3)
+                tot_wt = round(unit_wt * actual_qty * po_qty, 3)
                 unit = "Kg"
             else:
-                tot_wt = actual_qty
+                tot_wt = round(actual_qty * po_qty, 3)
                 unit = "Nos."
             
         if rm_type == "Raw Material-PIPE" and unit_wt and unit_wt > 0:

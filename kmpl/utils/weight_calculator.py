@@ -90,11 +90,12 @@ def calculate_item_weight(rm_type: str, length: float, width: float, thk: float,
     return 0.0
 
 
-def compile_summary(bom_items: list, project_no: str = "") -> list:
+def compile_summary(bom_items: list, project_no: str = "", po_qty: float = 1.0) -> list:
     """
     Rolls up detailed BOM items into SUMMARY sheet rows.
     Returns a list of dictionaries for each summary row.
     """
+    po_qty = float(po_qty or 1.0)
     grouped = defaultdict(lambda: {
         "item_code": "",
         "rm_type": "",
@@ -107,7 +108,8 @@ def compile_summary(bom_items: list, project_no: str = "") -> list:
         "is_plate": False,
         "is_profile": False,
         "is_fastener": False,
-        "is_bop": False
+        "is_bop": False,
+        "is_mtr_bop": False
     })
     
     for item in bom_items:
@@ -129,8 +131,10 @@ def compile_summary(bom_items: list, project_no: str = "") -> list:
         grp["thk"] = thk or grp["thk"]
         grp["moc"] = moc
         grp["total_weight"] += tot_wt
-        grp["total_qty"] += u_qty
-        grp["total_length_mm"] += (l_mm * u_qty)
+        grp["total_qty"] += (u_qty * po_qty)
+        grp["total_length_mm"] += (l_mm * u_qty * po_qty)
+        if (item.get("unit") or "").strip().upper() in ["MTR", "M"]:
+            grp["is_mtr_bop"] = True
         
         is_std_plate = ((icode.startswith("RM-SS") or icode.startswith("RM-MS") or icode.startswith("RM-SCP") or icode.startswith("RM-MCS")) 
                         and "X" in icode 
@@ -198,8 +202,8 @@ def compile_summary(bom_items: list, project_no: str = "") -> list:
             gen_desc = f"{data['desc']} {moc}".strip()
         else:
             # BOP
-            if "WEAR STRIP" in data["desc"].upper() or "WEARSTRIP" in data["desc"].upper() or "ST-UWS" in icode:
-                length_qty = round(data["total_length_mm"] / 1000.0, 3)
+            if data.get("is_mtr_bop") or "WEAR STRIP" in data["desc"].upper() or "WEARSTRIP" in data["desc"].upper() or "ST-UWS" in icode:
+                length_qty = round(data["total_length_mm"] / 1000.0, 3) if data["total_length_mm"] > 0 else round(tot_wt, 3)
                 unit = "Mtr"
             else:
                 length_qty = int(round(data["total_qty"]))

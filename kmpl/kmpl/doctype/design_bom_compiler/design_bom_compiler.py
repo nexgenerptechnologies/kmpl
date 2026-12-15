@@ -45,6 +45,10 @@ class DesignBOMCompiler(Document):
         # Parse SolidWorks BOM
         bom_header, bom_items = parse_solidworks_bom(file_path, default_po_qty=self.po_qty or 1)
 
+        # Sync P.O Qty. from Excel if explicitly provided in the Excel sheet
+        if bom_header.get("po_qty"):
+            self.po_qty = float(bom_header["po_qty"])
+
         # Update metadata if blank
         if not self.project_no and bom_header.get("project_no"):
             self.project_no = bom_header["project_no"]
@@ -125,7 +129,11 @@ class DesignBOMCompiler(Document):
                 "remarks": d.remarks,
             })
 
-        summary_rows = compile_summary(bom_items, project_no=self.project_no or "2559-01")
+        summary_rows = compile_summary(
+            bom_items,
+            project_no=self.project_no or "2559-01",
+            po_qty=float(self.po_qty or 1.0),
+        )
         self.set("summary_items", [])
         for srow in summary_rows:
             s_rm_type = srow.get("rm_type") or ""
