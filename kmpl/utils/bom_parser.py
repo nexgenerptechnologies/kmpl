@@ -831,9 +831,10 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
 
         pnum_clean = clean_str(pnum_raw)
         desc = clean_str(desc_raw)
-        moc = clean_str(mat_col) or "AISI 304"
-        if "NOT SPECIFIED" in moc.upper():
-            moc = "AISI 304"
+        moc_norm = re.sub(r'\s+', ' ', clean_str(mat_col)).strip()
+        if "NOT SPECIFIED" in moc_norm.upper() or moc_norm.upper() == "MATERIAL":
+            moc_norm = ""
+        moc = moc_norm or ("AISI 304" if sw_rm_type != "Raw Material-BOP" else "")
             
         qty = parse_number(qty_col) or 1.0
         combined = re.sub(r'\s+', ' ', f"{pnum_clean} {desc}").upper()
@@ -872,6 +873,22 @@ def _parse_flat_solidworks_bom(sw_rows, header_row_idx, hmap, bom_header):
 
         # Classify Type of RM (preserve explicit Type of RM column if provided)
         rm_type = sw_rm_type or classify_rm_type(desc, pnum_clean, moc)
+
+        # When explicit Length / Width / Thk columns are present in a flat BOM,
+        # prefer the Excel's numeric columns over partial numbers in Description (e.g. RADIUS SHEET 3x37 or LENGHT typo)
+        if (c_width is not None or sw_code or sw_rm_type) and rm_type != "Raw Material-FASTENER":
+            col_l = parse_number(l_col)
+            col_w = parse_number(width_col) if c_width is not None else None
+            col_t = parse_number(bb_thk)
+            if col_l and col_l > 0:
+                l_val = col_l
+            if c_width is not None:
+                if col_w and col_w > 0:
+                    w_val = col_w
+                elif rm_type == "Raw Material-PLATE" and "DIA" in desc.upper():
+                    w_val = None
+            if col_t and col_t > 0:
+                t_val = col_t
 
         # Base drawing for mirror parts
         base_dwg = pnum_clean

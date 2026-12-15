@@ -33,6 +33,8 @@ def calculate_item_weight(rm_type: str, length: float, width: float, thk: float,
         t = thk or 0.0
         if l > 0 and w > 0 and t > 0:
             return round(l * w * t * density, 5)
+        if rm_type == "Raw Material-PLATE" and l > 0 and w == 0 and t > 0 and "DIA" in (desc or "").upper():
+            return round(math.pi * (l / 2.0) ** 2 * t * density, 5)
         return 0.0
         
     # 2. Profiles with known weight per meter (live ERPNext Item first, then static table)
